@@ -7,7 +7,7 @@
   --text: #e9eeff; --muted: #8fa0c6; --faint: #5d709b;
   --accent: #dc232b; --accent-ink: #ff7a7f; --stripe: #f7c92f;
   --ok: #45c46a; --warn: #f7c92f; --bad: #ff6b6b; --info: #4db5ff;
-  --brand: #0a3c88; --brand-deep: #072a63; --term: #03070f;
+  --brand: #0a2352; --brand-deep: #061738; --term: #03070f;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: light) {
@@ -203,11 +203,23 @@ textarea { min-height: 110px; resize: vertical; }
 .crash pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; white-space: pre-wrap; color: var(--bad); }
 
 /* pups: decoration only, they wander along a strip at the bottom */
-#pups { position: relative; height: 24px; border-top: 1px solid var(--line); overflow: hidden; pointer-events: none; user-select: none; }
-.pup { position: absolute; left: 0; bottom: 0; font-size: 16px; line-height: 22px; transition: transform 0s linear; }
-.pup i { display: inline-block; font-style: normal; }
-.pup.walk i { animation: trot .35s ease-in-out infinite; }
-@keyframes trot { 50% { translate: 0 -2px; } }
+#pups { position: relative; height: 32px; border-top: 1px solid var(--line); overflow: hidden; pointer-events: none; user-select: none; }
+.pup { position: absolute; left: 0; bottom: 1px; height: 26px; transition: transform 0s linear; }
+.pup svg { display: block; overflow: visible; filter: drop-shadow(0 0 .6px rgba(0, 0, 0, .7)); }
+.pup .tail, .pup .leg, .pup .ear { transform-box: fill-box; }
+.pup .tail { transform-origin: 100% 100%; animation: wag .9s ease-in-out infinite alternate; }
+.pup .leg { transform-origin: 50% 0; }
+.pup .ear { transform-origin: 50% 0; }
+.pup.walk svg { animation: trot .36s ease-in-out infinite; }
+.pup.walk .tail { animation-duration: .28s; }
+.pup.walk .leg.a { animation: stride .36s ease-in-out infinite alternate; }
+.pup.walk .leg.b { animation: stride .36s ease-in-out infinite alternate-reverse; }
+.pup.walk .ear { animation: flop .36s ease-in-out infinite alternate; }
+@keyframes wag { from { rotate: -14deg; } to { rotate: 16deg; } }
+@keyframes stride { from { rotate: -24deg; } to { rotate: 24deg; } }
+@keyframes flop { from { rotate: -6deg; } to { rotate: 8deg; } }
+@keyframes trot { 50% { translate: 0 -1.5px; } }
+@media (prefers-reduced-motion: reduce) { .pup .tail, .pup.walk svg, .pup.walk .leg, .pup.walk .ear { animation: none; } }
 
 @media (max-width: 860px) {
   body { overflow: auto; } #root { height: auto; min-height: 100%; } main { grid-template-columns: 1fr; }
