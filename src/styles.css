@@ -73,13 +73,25 @@ aside { border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 10p
 .rowwrap.sel { background: var(--raised); box-shadow: inset 3px 0 0 var(--stripe); }
 .row { display: grid; grid-template-columns: 14px 1fr auto; column-gap: 8px; width: 100%; text-align: left; padding: 9px 10px; border-radius: 9px; }
 
-/* the two zones of the list: sessions running now, and everything else */
-.zone { display: flex; align-items: center; gap: 8px; margin: 18px 4px 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.zone.on { color: var(--text); border-bottom-color: var(--ok); }
-.zone .zcount { font-size: 11px; padding: 0 7px; border-radius: 99px; background: var(--ok); color: #04130a; font-variant-numeric: tabular-nums; }
-.zone .zhint { margin-left: auto; font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--faint); }
-.gtag { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: var(--stripe); border-color: color-mix(in srgb, var(--stripe) 40%, transparent); }
-.gactive { font-size: 11px; color: var(--ok); white-space: nowrap; }
+.gactive { font-size: 11px; color: var(--faint); white-space: nowrap; }
+
+/* session tabs across the top of the main area. They wrap onto more rows instead of
+   shrinking or scrolling, so every open tab stays readable and in view. */
+.stabs { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 7px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.stab { flex: 0 1 190px; display: flex; align-items: center; gap: 7px; min-width: 130px; max-width: 240px; padding: 6px 5px 6px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: pointer; user-select: none; }
+.stab:hover { background: var(--raised); color: var(--text); }
+.stab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stab.on { background: var(--bg); color: var(--text); border-color: var(--line); box-shadow: inset 0 2px 0 var(--stripe); font-weight: 600; }
+.stab .dot { margin-top: 0; flex: none; }
+.stab .st { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.stab.preview .st { font-style: italic; font-weight: 400; }
+.stab .x { flex: none; width: 18px; height: 18px; border-radius: 5px; line-height: 16px; font-size: 15px; color: var(--muted); opacity: 0; }
+.stab:hover .x, .stab.on .x, .stab .x:focus-visible { opacity: 1; }
+.stab .x:hover { background: var(--line); color: var(--text); }
+.stab.dragover { box-shadow: inset 3px 0 0 var(--accent); }
+.stabs .plus { flex: none; width: 26px; height: 26px; border-radius: 7px; color: var(--muted); font-size: 16px; line-height: 1; }
+.stabs .plus:hover, .stabs .plus.dragover { background: var(--raised); color: var(--text); }
+.stabs-empty { padding: 5px 8px; color: var(--faint); font-size: 12.5px; white-space: nowrap; }
 
 /* session groups */
 .gsec { margin-top: 14px; }

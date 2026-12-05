@@ -15,9 +15,8 @@ side when VS Code is connected to WSL), one list per workspace folder. Archived 
 left out of groups, as the extension itself hides them.
 
 The session tabs that are open in VS Code are kept per workspace, in workspaceStorage next
-to that database. They become one group called "Open tabs", placed first. A tab in VS Code
-is a conversation kept at hand, running or not, and a group is the closest thing here:
-drag a session out to "close" it, drag one in to keep it at hand.
+to that database. They are written as one group with a reserved id, which the app turns
+into its own tabs the next time it looks (within a few seconds) and then removes.
 """
 import glob
 import json

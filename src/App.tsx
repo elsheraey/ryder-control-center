@@ -7,6 +7,8 @@ import { Toast, toast } from './toast';
 import { Header } from './components/Header';
 import { SessionList } from './components/SessionList';
 import { SessionHead, tabsFor } from './components/SessionHead';
+import { SessionTabs } from './components/SessionTabs';
+import { KEEP_LISTED, TABS_STORAGE_KEY, VSCODE_TABS, keepListed, loadClosed, loadTabs, placeTab, sameIds, saveClosed, saveTabs, userGroups, withKeepListed } from './tabs';
 import { ChatPane, LogsPane, TerminalPane } from './components/Panes';
 import { FilesPane } from './components/FilesPane';
 import { LaunchDialog } from './components/LaunchDialog';
@@ -25,6 +27,11 @@ export function App() {
   const [tab, setTab] = useState<Tab>(START.tab);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
   const wanted = useRef<string | null>(null); // a session started in Windows Terminal, selected once it appears
+  // Session tabs (see tabs.ts). null until they have been set up for the first time.
+  const [openTabs, setOpenTabs] = useState<string[] | null>(loadTabs);
+  const closedWhileRunning = useRef(new Set(loadClosed())); // running sessions whose tab was closed on purpose
+  const started = useRef(false);
+  const setTabs = (ids: string[]) => { setOpenTabs(ids); saveTabs(ids); };
   const localGroups = useRef<{ groups: Group[]; until: number } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -59,21 +66,59 @@ export function App() {
     return () => removeEventListener('beforeunload', guard);
   }, []);
 
+  // Another window of the app changed the tabs: follow it, so two windows do not disagree.
+  useEffect(() => {
+    const sync = (ev: StorageEvent) => { if (ev.key === TABS_STORAGE_KEY) setOpenTabs(loadTabs()); };
+    addEventListener('storage', sync);
+    return () => removeEventListener('storage', sync);
+  }, []);
+
   const rows = useMemo(() => (st ? allSessions(st) : []), [st]);
+
+  // Keep the tabs in step with what is running.
+  useEffect(() => {
+    if (!st) return;
+    const listed = new Set(rows.map((r) => r.sessionId));
+    const running = rows.filter((r) => isLive(st, r)).map((r) => r.sessionId);
+    // First time in this browser: start from the tabs VS Code had open (if they were imported) or the
+    // tabs another browser left on the server's hidden list, plus whatever is running.
+    const fromServer = (ids: string[]) => st.groups.filter((g) => ids.includes(g.id)).flatMap((g) => g.sessionIds).filter((id) => listed.has(id));
+    const imported = fromServer([VSCODE_TABS]); // a fresh VS Code import: its tabs join the ones already open
+    const before = openTabs ? [...openTabs, ...imported.filter((id) => !openTabs.includes(id))] : fromServer([VSCODE_TABS, KEEP_LISTED]);
+    const closed = closedWhileRunning.current;
+    for (const id of [...closed]) if (!running.includes(id)) closed.delete(id); // it stopped: forget the dismissal
+    saveClosed([...closed]);
+    const next = [
+      ...before.filter((id) => !id.startsWith('term:') || listed.has(id)), // a closed shell loses its tab
+      ...running.filter((id) => !before.includes(id) && !closed.has(id)),  // a session that starts gets a tab
+    ];
+    if (openTabs === null || !sameIds(next, openTabs) || next.length !== openTabs.length) setTabs(next);
+  }, [st, rows, openTabs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep tabbed sessions listed by the server (see tabs.ts), and retire the imported VS Code group.
+  useEffect(() => {
+    if (!st || openTabs === null) return;
+    const have = st.groups.find((g) => g.id === KEEP_LISTED)?.sessionIds || [];
+    if (st.groups.some((g) => g.id === VSCODE_TABS) || !sameIds(keepListed(openTabs, st.groups), have)) saveGroups(userGroups(st.groups));
+  }, [st, openTabs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the selection valid as sessions come and go.
   useEffect(() => {
-    if (!st) return;
+    if (!st || openTabs === null) return;
     pruneTerminals(st.terms.map((t) => t.id));
-    if (wanted.current && rows.some((s) => s.sessionId === wanted.current)) {
+    const exists = (id: string | null) => !!id && rows.some((r) => r.sessionId === id);
+    if (wanted.current && exists(wanted.current)) {
       setSel(wanted.current);
       wanted.current = null;
-    } else if (!rows.some((s) => s.sessionId === sel)) {
-      const want = START.sel || saved('sel');
-      const pick = rows.find((s) => s.sessionId === want) || rows[0];
-      setSel(pick ? pick.sessionId : null);
+    } else if (!started.current) { // on load: the linked or last session, else the first tab
+      started.current = true;
+      if (!exists(sel)) setSel([START.sel, saved('sel'), ...openTabs].find(exists) || null);
+    } else if (sel && !exists(sel)) {
+      setSel(openTabs.find(exists) || null);
     }
-  }, [st, rows, sel]);
+  }, [st, rows, sel, openTabs]);
+
+  useEffect(() => { if (sel) { try { localStorage.setItem('sel', sel); } catch { /* not remembered */ } } }, [sel]);
 
   const s = rows.find((r) => r.sessionId === sel) || null;
   const tabs = st && s ? tabsFor(st, s) : [];
@@ -87,7 +132,25 @@ export function App() {
     if (id === sel || !st) return;
     setSel(id);
     if (termOf(st, rows.find((r) => r.sessionId === id) || null)) setTab('term');
-    try { localStorage.setItem('sel', id); } catch { /* not remembered */ }
+  }
+
+  // Keep a session open as a tab (it stops being a preview and leaves the left bar).
+  function keepTab(id: string) {
+    if (!openTabs) return;
+    closedWhileRunning.current.delete(id);
+    if (!openTabs.includes(id)) setTabs([...openTabs, id]);
+  }
+
+  // Closing a tab only puts the session back in the left bar. It keeps running if it was.
+  function closeTab(id: string) {
+    if (!openTabs || !st) return;
+    const target = rows.find((r) => r.sessionId === id);
+    if (target && isLive(st, target)) closedWhileRunning.current.add(id);
+    if (id === sel) { // move to the tab on the right, else the one on the left
+      const at = openTabs.indexOf(id), rest = openTabs.filter((x) => x !== id);
+      setSel(at < 0 ? rest[rest.length - 1] || null : rest[Math.min(at, rest.length - 1)] || null);
+    }
+    setTabs(openTabs.filter((x) => x !== id));
   }
 
   // Start, resume or attach. In Windows Terminal, or in a terminal inside this app.
@@ -99,8 +162,10 @@ export function App() {
     }
     const t = await api<Term>('/api/term', spec);
     setSt((prev) => prev && { ...prev, terms: [...prev.terms.filter((x) => x.id !== t.id), t] });
-    setSel(t.sessionId || 'term:' + t.id);
+    const id = t.sessionId || 'term:' + t.id;
+    setSel(id);
     setTab('term');
+    keepTab(id);
   }
   const openQuietly = (spec: LaunchSpec, external?: boolean) => { open(spec, external).catch((e) => toast(message(e))); };
 
@@ -115,7 +180,9 @@ export function App() {
     try { await api('/api/stop', { id: bgId(target) }); toast('Stopped'); refresh(); } catch (e) { toast(message(e)); }
   }
 
-  function saveGroups(groups: Group[]) {
+  // `mine` are the person's own groups. The hidden group that keeps tabbed sessions listed is added here.
+  function saveGroups(mine: Group[]) {
+    const groups = withKeepListed(mine, openTabs || []);
     localGroups.current = { groups, until: Date.now() + 4000 };
     setSt((prev) => prev && { ...prev, groups });
     api<{ groups: Group[] }>('/api/groups', { groups }).then(
@@ -123,20 +190,24 @@ export function App() {
       (e) => { localGroups.current = null; toast(message(e)); refresh(); });
   }
 
-  if (!st) return <div className="empty">{error || 'Loading…'}</div>;
+  if (!st || openTabs === null) return <div className="empty">{error || 'Loading…'}</div>;
 
+  const view = { ...st, groups: userGroups(st.groups) }; // what the components see: the person's own groups
   const term = s ? termOf(st, s) : null;
   const folders = [...new Set(rows.map((r) => r.cwd).filter((d): d is string => !!d))];
   return (
     <>
       <Header st={st} rows={rows} onChangeApp={() => setDialog('self')} />
       <main>
-        <SessionList st={st} rows={rows} sel={sel} onSelect={select} onNew={setDialog}
+        <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab} onNew={setDialog}
           onShell={(cwd) => openQuietly({ kind: 'shell', cwd })} onGroups={saveGroups} />
         <section>
-          {!s || !activeTab ? <div className="pane"><div className="empty">Pick a session on the left.</div></div> : (
+          <SessionTabs st={view} rows={rows} tabs={openTabs} sel={sel} onSelect={select} onClose={closeTab}
+            onKeep={keepTab} onNew={() => setDialog('term')}
+            onPlace={(id, beforeId) => { closedWhileRunning.current.delete(id); setTabs(placeTab(openTabs, id, beforeId)); }} />
+          {!s || !activeTab ? <div className="pane"><div className="empty">Pick a session on the left, or open a tab.</div></div> : (
             <>
-              <SessionHead st={st} s={s} tab={activeTab} onTab={setTab} onOpen={openQuietly} onCloseTerm={closeTerm} onStop={stop} />
+              <SessionHead st={view} s={s} tab={activeTab} onTab={setTab} onOpen={openQuietly} onCloseTerm={closeTerm} onStop={stop} />
               {activeTab === 'term' && term && <TerminalPane key={term.id} term={term} onLost={refresh} />}
               {activeTab === 'chat' && <ChatPane key={s.sessionId} id={s.sessionId} tick={st.now} />}
               {activeTab === 'logs' && <LogsPane key={s.sessionId} id={bgId(s)} tick={st.now} />}

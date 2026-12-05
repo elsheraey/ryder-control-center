@@ -13,9 +13,9 @@ change.
 - `src/`: the page, in React and TypeScript.
   - `App.tsx`: state, polling, selection, and the actions (open, stop, save groups).
   - `components/`: `Header` (name, counts, plan usage), `SessionList` (rows and groups),
-    `SessionHead` (title, cards, tabs), `Panes` (terminal, conversation, background output),
+    `SessionTabs` (the open tabs), `SessionHead` (title, cards, pane tabs), `Panes` (terminal, conversation, background output),
     `FilesPane`, `LaunchDialog`, `NameDialog`, `Menu`, `Pups`.
-  - `sessions.ts`, `groups.ts`, `format.ts`: pure helpers. `types.ts`: what the server returns.
+  - `sessions.ts`, `groups.ts`, `tabs.ts`, `format.ts`: pure helpers. `types.ts`: what the server returns.
   - `terminal.ts`: the xterm.js terminals, kept outside React on purpose.
   - `styles.css`: all the styling, plain CSS with variables at the top. The palette is
     inspired by Paw Patrol (red, blue, yellow on navy). Colors only: no logos, characters
@@ -64,10 +64,14 @@ snapshots and logs in `~/.cache/ryder-control-center/`.
 - Data comes from `claude agents --json --all`, the status line snapshots, and transcripts
   under `~/.claude/projects`. The transcript and `~/.claude/sessions` formats are internal
   to Claude Code and can change, so missing or odd data must not break the page.
-- The session list has two zones. "Active" lists every session that is running, whichever
-  group it is in (with the group shown as a chip). "Not active" lists groups, showing only
-  their sessions that are not running, then recent ungrouped sessions. A session appears
-  once: it moves to Active when it starts and back to its group when it stops.
+- Session tabs across the top of the main area are the sessions kept in front of you,
+  running or not. The left bar lists everything that is not open as a tab. A single click
+  in the left bar previews a session (an italic tab that the next click replaces), a
+  double-click keeps it as a tab, and a session that starts running gets a tab by itself.
+  Closing a tab never stops a session. See `src/tabs.ts`: the tab list is in the browser's
+  storage, and tabbed sessions that are in no group are also written to one hidden group
+  (`tabs-keep-listed`) so the server keeps listing them. Move the tab list into the server
+  when it is next safe to restart it, and drop the hidden group then.
 - Session groups follow the VS Code extension's model: a group has a name, a collapsed
   flag and a list of session ids, and a session is in at most one group. The page sends the
   whole list to `POST /api/groups`; `cleanGroups` in `server.js` enforces the rules.
