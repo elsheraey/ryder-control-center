@@ -1,0 +1,672 @@
+#!/usr/bin/env node
+// Claude Dash: a local dashboard for Claude Code terminal sessions.
+//   node server.js              start the dashboard (http://localhost:4517)
+//   node --watch server.js      same, and restart whenever this file is edited
+//   node server.js --open       start it and open the browser
+//   node server.js --app        start it and open it as its own window (Chrome or Edge)
+//   node server.js install      add the status line that feeds usage data
+//   node server.js uninstall    remove it again
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { execFile, spawn } = require('child_process');
+
+const HOME = os.homedir();
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude');
+const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
+const SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
+const STATUS_DIR = path.join(HOME, '.cache', 'claude-dash', 'status');
+const STATUSLINE = path.join(__dirname, 'statusline.js');
+const PORT = Number(process.env.PORT) || 4517;
+const TOKEN = crypto.randomBytes(16).toString('hex');
+const ENDED = new Set(['done', 'exited', 'stopped', 'completed', 'failed', 'ended', 'killed']);
+const PTY_BRIDGE = path.join(__dirname, 'ptybridge.py');
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// When the server itself was started from inside a Claude session, keep that session's
+// private variables out of the terminals and sessions we start.
+const ENV = { ...process.env };
+if (ENV.CLAUDECODE) {
+  for (const k of Object.keys(ENV)) {
+    if (/^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AGENT_SDK_VERSION)$|^CLAUDE_CODE_/.test(k)) delete ENV[k];
+  }
+}
+
+function which(bin) {
+  if (bin.includes('/')) return bin;
+  for (const dir of (process.env.PATH || '').split(':')) {
+    const file = path.join(dir, bin);
+    try { fs.accessSync(file, fs.constants.X_OK); return file; } catch { /* keep looking */ }
+  }
+  return null;
+}
+const CLAUDE_PATH = which(CLAUDE_BIN) || CLAUDE_BIN;
+// Windows Terminal, when running under WSL.
+const WT = /microsoft/i.test(os.release()) && process.env.WSL_DISTRO_NAME ? which('wt.exe') : null;
+
+// ---------- small helpers ----------
+
+function run(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: 20000, maxBuffer: 8 << 20, env: ENV, ...opts }, (err, stdout, stderr) => {
+      if (err) reject(new Error((stderr || err.message).trim().slice(0, 600)));
+      else resolve(stdout);
+    });
+  });
+}
+
+async function readJson(file) {
+  try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return null; }
+}
+
+function cached(ttl, fn) {
+  let at = 0, value, pending;
+  return () => {
+    if (pending) return pending;
+    if (Date.now() - at < ttl) return Promise.resolve(value);
+    pending = fn().then(
+      (v) => { value = v; at = Date.now(); pending = null; return v; },
+      (e) => { pending = null; throw e; });
+    return pending;
+  };
+}
+
+const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[0-9=>@-_]/g, '');
+
+// `claude logs` prints a raw terminal capture. Turn it into readable plain text.
+const screenText = (s) => stripAnsi(s
+  .replace(/\x1b\[(\d*)C/g, (_, n) => ' '.repeat(Math.min(Number(n) || 1, 200))) // cursor right
+  .replace(/\x1b\[\d*(;\d*)?[Hf]/g, '\n')) // cursor to a position
+  .replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+
+// ---------- transcripts ----------
+
+const transcriptPaths = new Map(); // sessionId -> file
+async function findTranscript(sessionId) {
+  const hit = transcriptPaths.get(sessionId);
+  if (hit) return hit;
+  await recentTranscripts(); // fills the map
+  return transcriptPaths.get(sessionId) || null;
+}
+
+// Every transcript on disk, newest first.
+const recentTranscripts = cached(8000, async () => {
+  const root = path.join(CLAUDE_DIR, 'projects');
+  const out = [];
+  for (const dir of await fsp.readdir(root).catch(() => [])) {
+    const names = await fsp.readdir(path.join(root, dir)).catch(() => []);
+    await Promise.all(names.filter((n) => n.endsWith('.jsonl')).map(async (n) => {
+      const file = path.join(root, dir, n);
+      const st = await fsp.stat(file).catch(() => null);
+      if (!st) return;
+      const id = n.slice(0, -6);
+      transcriptPaths.set(id, file);
+      out.push({ id, file, mtimeMs: st.mtimeMs });
+    }));
+  }
+  return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+});
+
+async function readTail(file, bytes) {
+  const fh = await fsp.open(file, 'r');
+  try {
+    const { size } = await fh.stat();
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    await fh.read(buf, 0, buf.length, start);
+    const text = buf.toString('utf8');
+    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+  } finally {
+    await fh.close();
+  }
+}
+
+function toolHint(input) {
+  if (!input || typeof input !== 'object') return '';
+  const v = input.description || input.file_path || input.command || input.pattern || input.query || input.prompt || '';
+  return String(v).replace(/\s+/g, ' ').slice(0, 140);
+}
+
+function partsOf(content) {
+  if (typeof content === 'string') content = [{ type: 'text', text: content }];
+  const out = [];
+  for (const b of Array.isArray(content) ? content : []) {
+    if (b.type === 'text') {
+      const text = b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+      if (text) out.push({ t: 'text', text: text.slice(0, 6000) });
+    } else if (b.type === 'tool_use') {
+      out.push({ t: 'tool', name: b.name, hint: toolHint(b.input) });
+    }
+  }
+  return out;
+}
+
+// Title, model, context size and the latest messages, read from the end of a transcript.
+const infoCache = new Map(); // file -> { key, info }
+async function transcriptInfo(file) {
+  const st = await fsp.stat(file).catch(() => null);
+  if (!st) return null;
+  const key = st.mtimeMs + ':' + st.size;
+  const hit = infoCache.get(file);
+  if (hit && hit.key === key) return hit.info;
+
+  const info = { title: null, lastPrompt: null, model: null, tokens: null, cwd: null, lastTs: st.mtimeMs, messages: [] };
+  for (const line of (await readTail(file, 1 << 20)).split('\n')) {
+    if (!line || line.startsWith('{"type":"api-request') || line.startsWith('{"type":"data-flow')) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o.type === 'ai-title' || o.type === 'custom-title') {
+      info.title = o.aiTitle || o.customTitle || o.title || info.title;
+    } else if (o.type === 'last-prompt') {
+      info.lastPrompt = o.lastPrompt || info.lastPrompt;
+    } else if ((o.type === 'user' || o.type === 'assistant') && !o.isSidechain && !o.isMeta && o.message) {
+      if (o.cwd) info.cwd = o.cwd;
+      const u = o.type === 'assistant' && o.message.usage;
+      if (u) {
+        info.tokens = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+        if (o.message.model && o.message.model !== '<synthetic>') info.model = o.message.model;
+      }
+      const parts = partsOf(o.message.content);
+      const last = info.messages[info.messages.length - 1];
+      if (!parts.length) continue;
+      if (last && last.role === o.type) last.parts.push(...parts); // one block per turn
+      else info.messages.push({ role: o.type, ts: o.timestamp, parts });
+    }
+  }
+  info.messages = info.messages.slice(-60);
+  infoCache.set(file, { key, info });
+  if (infoCache.size > 300) infoCache.delete(infoCache.keys().next().value);
+  return info;
+}
+
+// ---------- state ----------
+
+const agentsList = cached(2000, async () => {
+  try { return JSON.parse(await run(CLAUDE_BIN, ['agents', '--json', '--all'])); } catch { return []; }
+});
+
+const snapshots = cached(1500, async () => {
+  const map = new Map();
+  const names = await fsp.readdir(STATUS_DIR).catch(() => []);
+  await Promise.all(names.filter((n) => n.endsWith('.json')).map(async (n) => {
+    const j = await readJson(path.join(STATUS_DIR, n));
+    if (j) map.set(n.slice(0, -5), j);
+  }));
+  return map;
+});
+
+function planUsage(snaps) {
+  let newest = null;
+  for (const s of snaps.values()) if (s.rate_limits && (!newest || s._ts > newest._ts)) newest = s;
+  if (!newest) return null;
+  const now = Date.now() / 1000;
+  const out = { updatedAt: newest._ts };
+  for (const k of ['five_hour', 'seven_day', 'spend_limit']) {
+    const w = newest.rate_limits[k];
+    if (w && !(w.resets_at && w.resets_at < now)) out[k] = w;
+  }
+  return out;
+}
+
+let allowedRoots = new Set();
+
+const buildState = cached(1500, async () => {
+  const [agents, snaps, transcripts, settings] = await Promise.all([
+    agentsList(), snapshots(), recentTranscripts(), readJson(SETTINGS)]);
+
+  const describe = async (base) => {
+    const snap = snaps.get(base.sessionId);
+    const file = transcriptPaths.get(base.sessionId);
+    const info = file ? await transcriptInfo(file) : null;
+    const cw = snap && snap.context_window;
+    const s = {
+      ...base,
+      title: (snap && snap.session_name) || (info && info.title) || base.name || (info && info.lastPrompt) || 'Untitled session',
+      cwd: base.cwd || (snap && snap.cwd) || (info && info.cwd) || null,
+      model: (snap && snap.model && snap.model.display_name) || (info && info.model) || null,
+      updatedAt: Math.max(base.updatedAt || 0, (info && info.lastTs) || 0) || null,
+      hasTranscript: !!file,
+      ctx: cw && cw.used_percentage != null
+        ? { pct: cw.used_percentage, size: cw.context_window_size, exact: true }
+        : info && info.tokens != null ? { tokens: info.tokens, exact: false } : null,
+    };
+    if (snap) {
+      s.cost = snap.cost || null;
+      s.pr = snap.pr || null;
+      s.branch = (snap.worktree && snap.worktree.branch) || (snap.workspace && snap.workspace.git_worktree) || null;
+      s.effort = (snap.effort && snap.effort.level) || null;
+    }
+    return s;
+  };
+
+  const sessions = await Promise.all(agents.map(async (a) => {
+    const proc = a.pid ? await readJson(path.join(CLAUDE_DIR, 'sessions', a.pid + '.json')) : null;
+    const same = proc && proc.sessionId === a.sessionId;
+    return describe({
+      ...a,
+      live: !ENDED.has(a.status),
+      entrypoint: same ? proc.entrypoint : null,
+      updatedAt: same ? proc.updatedAt : null,
+    });
+  }));
+
+  const known = new Set(agents.map((a) => a.sessionId));
+  const recent = (await Promise.all(transcripts.filter((t) => !known.has(t.id)).slice(0, 30)
+    .map((t) => describe({ sessionId: t.id, kind: 'past', status: 'ended', live: false, updatedAt: t.mtimeMs }))))
+    .filter((s) => s.cwd);
+
+  allowedRoots = new Set([...sessions, ...recent].map((s) => s.cwd).filter(Boolean));
+  const cmd = (settings && settings.statusLine && settings.statusLine.command) || '';
+  return {
+    now: Date.now(),
+    home: HOME,
+    usage: planUsage(snaps),
+    statusLine: cmd.includes(STATUSLINE) ? 'ours' : cmd ? 'other' : 'none',
+    sessions,
+    recent,
+  };
+});
+
+// ---------- files ----------
+
+async function resolveInRoot(root, rel) {
+  if (!allowedRoots.has(root) && ![...terms.values()].some((t) => t.cwd === root)) {
+    throw Object.assign(new Error('Unknown project folder'), { code: 403 });
+  }
+  const rootReal = await fsp.realpath(root);
+  const real = await fsp.realpath(path.join(rootReal, rel || '.'));
+  if (real !== rootReal && !real.startsWith(rootReal + path.sep)) {
+    throw Object.assign(new Error('Path is outside the project folder'), { code: 403 });
+  }
+  return real;
+}
+
+async function listDir(root, rel) {
+  const dir = await resolveInRoot(root, rel);
+  const entries = [];
+  for (const d of (await fsp.readdir(dir, { withFileTypes: true })).slice(0, 3000)) {
+    if (d.name === '.git') continue;
+    let isDir = d.isDirectory();
+    if (d.isSymbolicLink()) isDir = await fsp.stat(path.join(dir, d.name)).then((s) => s.isDirectory(), () => false);
+    entries.push({ name: d.name, dir: isDir });
+  }
+  entries.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+  return { entries };
+}
+
+async function readFileView(root, rel) {
+  const file = await resolveInRoot(root, rel);
+  const st = await fsp.stat(file);
+  if (!st.isFile()) throw Object.assign(new Error('Not a file'), { code: 400 });
+  const LIMIT = 400 * 1024;
+  const fh = await fsp.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(Math.min(st.size, LIMIT));
+    await fh.read(buf, 0, buf.length, 0);
+    if (buf.subarray(0, 8192).includes(0)) return { size: st.size, binary: true };
+    return { size: st.size, text: buf.toString('utf8'), truncated: st.size > LIMIT };
+  } finally {
+    await fh.close();
+  }
+}
+
+// ---------- terminals ----------
+
+const terms = new Map(); // id -> terminal
+const termList = () => [...terms.values()].map(({ id, cwd, title, kind, sessionId, startedAt, exited }) =>
+  ({ id, cwd, title, kind, sessionId, startedAt, exited }));
+
+// What to run for a "new / resume / attach / shell" request. Shared by the built-in
+// terminal and the Windows Terminal launcher.
+async function launchSpec(body) {
+  if (body.kind === 'self') { // a session that works on the dashboard's own code
+    const prompt = String(body.prompt || '').trim().slice(0, 8000);
+    if (!prompt) throw fail(400, 'Describe the change first');
+    const sessionId = crypto.randomUUID();
+    return { cwd: __dirname, kind: 'self', sessionId, title: 'Dashboard change',
+      argv: [CLAUDE_PATH, '--session-id', sessionId, '-n', 'Dashboard change', '--', prompt] };
+  }
+  const cwd = String(body.cwd || '').trim().replace(/^~(?=\/|$)/, HOME);
+  const st = path.isAbsolute(cwd) ? await fsp.stat(cwd).catch(() => null) : null;
+  if (!st || !st.isDirectory()) throw fail(400, 'That folder does not exist');
+  const name = String(body.name || '').trim().slice(0, 80);
+  switch (body.kind) {
+    case 'claude': {
+      const sessionId = crypto.randomUUID();
+      return { cwd, kind: 'claude', sessionId, title: name || 'New session',
+        argv: [CLAUDE_PATH, '--session-id', sessionId, ...(name ? ['-n', name] : [])] };
+    }
+    case 'resume':
+      if (!UUID.test(body.sessionId || '')) throw fail(400, 'Bad session id');
+      return { cwd, kind: 'resume', sessionId: body.sessionId, title: name || 'Resumed session',
+        argv: [CLAUDE_PATH, '--resume', body.sessionId] };
+    case 'attach':
+      if (!UUID.test(body.sessionId || '') || !/^[\w-]{1,64}$/.test(body.bgId || '')) throw fail(400, 'Bad session id');
+      return { cwd, kind: 'attach', sessionId: body.sessionId, title: name || 'Background session',
+        argv: [CLAUDE_PATH, 'attach', body.bgId] };
+    case 'shell':
+      return { cwd, kind: 'shell', sessionId: null, title: 'Shell · ' + path.basename(cwd),
+        argv: [process.env.SHELL || '/bin/bash'] };
+  }
+  throw fail(400, 'Unknown terminal kind');
+}
+
+// Windows Terminal and wsl.exe each re-parse their command line, so free text (folder names,
+// session names, prompts) never goes on it. It goes into a one-shot script, and the command
+// line carries only that script's path.
+const LAUNCH_DIR = path.join(HOME, '.cache', 'claude-dash', 'launch');
+const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+async function externalArgs(spec) {
+  await fsp.mkdir(LAUNCH_DIR, { recursive: true });
+  const script = path.join(LAUNCH_DIR, crypto.randomBytes(8).toString('hex') + '.sh');
+  const body = `#!/bin/bash\nrm -f -- "$0"\ncd -- ${shq(spec.cwd)} || exit 1\nexec ${spec.argv.map(shq).join(' ')}\n`;
+  await fsp.writeFile(script, body, { mode: 0o700 });
+  const title = spec.title.replace(/[^\w .-]/g, ' ').trim() || 'Claude';
+  return ['-w', '0', 'nt', '--title', title, 'wsl.exe', '-d', process.env.WSL_DISTRO_NAME, '--', '/bin/bash', script];
+}
+
+function createTerm(spec) {
+  const id = crypto.randomBytes(6).toString('hex');
+  const proc = spawn('python3', [PTY_BRIDGE, '120', '32', ...spec.argv], {
+    cwd: spec.cwd,
+    env: { ...ENV, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+    stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+  });
+  const t = { id, proc, cwd: spec.cwd, title: spec.title, kind: spec.kind, sessionId: spec.sessionId,
+    startedAt: Date.now(), exited: false, chunks: [], size: 0, clients: new Set() };
+  const emit = (data) => {
+    t.chunks.push(data);
+    t.size += data.length;
+    while (t.size > 512 * 1024 && t.chunks.length > 1) t.size -= t.chunks.shift().length; // replay buffer for reloads
+    for (const c of t.clients) { c.write(wsFrame(data)); c.behind += data.length; }
+    flow(t);
+  };
+  const finish = () => {
+    if (t.exited) return;
+    t.exited = true;
+    emit(Buffer.from('\r\n\x1b[2m[process exited]\x1b[0m\r\n'));
+    setTimeout(() => closeTerm(id), 10 * 60 * 1000).unref(); // keep the last screen readable for a while
+  };
+  proc.stdout.on('data', emit);
+  proc.on('exit', finish);
+  proc.on('error', finish);
+  proc.stdin.on('error', () => {});
+  proc.stdio[3].on('error', () => {});
+  terms.set(id, t);
+  return t;
+}
+
+// Flow control. Browsers acknowledge the bytes they have drawn; when the slowest one falls
+// too far behind we stop reading from the program, which makes it wait instead of flooding
+// memory. With no browser attached the program runs at full speed.
+const FLOW_HIGH = 1 << 20, FLOW_LOW = 1 << 18;
+function flow(t) {
+  let behind = 0;
+  for (const c of t.clients) behind = Math.max(behind, c.behind);
+  if (!t.paused && behind > FLOW_HIGH) {
+    t.paused = true;
+    t.proc.stdout.pause();
+    t.stall = setTimeout(() => { // a browser tab that stopped responding must not freeze the program
+      for (const c of t.clients) if (c.behind > FLOW_LOW) c.destroy();
+    }, 15000);
+  } else if (t.paused && behind < FLOW_LOW) {
+    t.paused = false;
+    clearTimeout(t.stall);
+    t.proc.stdout.resume();
+  }
+}
+
+function closeTerm(id) {
+  const t = terms.get(id);
+  if (!t) return;
+  terms.delete(id);
+  if (!t.exited) t.proc.kill('SIGTERM');
+  for (const c of t.clients) c.end(wsFrame(Buffer.from([0x03, 0xe8]), 8));
+}
+
+// A minimal WebSocket server: enough for one binary stream per terminal.
+function wsFrame(data, opcode = 2) {
+  const n = data.length;
+  let head;
+  if (n < 126) head = Buffer.from([0x80 | opcode, n]);
+  else if (n < 65536) head = Buffer.from([0x80 | opcode, 126, n >> 8, n & 255]);
+  else { head = Buffer.alloc(10); head[0] = 0x80 | opcode; head[1] = 127; head.writeBigUInt64BE(BigInt(n), 2); }
+  return Buffer.concat([head, data]);
+}
+
+function wsReader(onMessage, onClose, onPing) {
+  let buf = Buffer.alloc(0), parts = [];
+  return (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) return;
+      const fin = buf[0] & 0x80, op = buf[0] & 0x0f, masked = buf[1] & 0x80;
+      let len = buf[1] & 0x7f, off = 2;
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+      else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+      if (len > 4 << 20) return onClose();
+      const start = off + (masked ? 4 : 0), end = start + len;
+      if (buf.length < end) return;
+      const payload = Buffer.from(buf.subarray(start, end));
+      if (masked) for (let i = 0; i < len; i++) payload[i] ^= buf[off + (i & 3)];
+      buf = buf.subarray(end);
+      if (op === 8) return onClose();
+      if (op === 9) { onPing(payload); continue; }
+      if (op === 10) continue;
+      parts.push(payload);
+      if (fin) { onMessage(Buffer.concat(parts)); parts = []; }
+    }
+  };
+}
+
+function upgrade(req, socket) {
+  const url = new URL(req.url, 'http://localhost');
+  const host = req.headers.host || '';
+  const t = terms.get(url.searchParams.get('id'));
+  const key = req.headers['sec-websocket-key'];
+  // Browsers do not apply the same-origin rule to WebSockets, so check the origin and token here.
+  if (!/^(localhost|127\.0\.0\.1):\d+$/.test(host) || req.headers.origin !== 'http://' + host ||
+      url.pathname !== '/ws/term' || url.searchParams.get('token') !== TOKEN || !t || !key) {
+    return socket.destroy();
+  }
+  const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+    'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.setNoDelay(true);
+  for (const c of t.chunks) socket.write(wsFrame(c));
+  socket.behind = t.size;
+  t.clients.add(socket);
+  const drop = () => { t.clients.delete(socket); flow(t); };
+  socket.on('close', drop);
+  socket.on('error', drop);
+  socket.on('data', wsReader((msg) => {
+    if (t.exited) return;
+    const text = msg.toString('utf8'), kind = text[0], rest = text.slice(1);
+    if (kind === 'i') t.proc.stdin.write(rest);                              // typed or pasted text
+    else if (kind === 'b') t.proc.stdin.write(Buffer.from(rest, 'latin1'));  // raw bytes (mouse reports)
+    else if (kind === 'r' && /^\d{1,4},\d{1,4}$/.test(rest)) t.proc.stdio[3].write(rest.replace(',', ' ') + '\n');
+    else if (kind === 'a' && /^\d{1,9}$/.test(rest)) { socket.behind = Math.max(0, socket.behind - Number(rest)); flow(t); }
+  }, () => socket.end(), (ping) => socket.write(wsFrame(ping, 10))));
+}
+
+const VENDOR = { 'xterm.js': 'text/javascript', 'addon-fit.js': 'text/javascript', 'addon-webgl.js': 'text/javascript', 'xterm.css': 'text/css' };
+
+// ---------- http ----------
+
+function send(res, code, body, type = 'application/json') {
+  const data = type === 'application/json' ? JSON.stringify(body) : body;
+  res.writeHead(code, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  res.end(data);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', (c) => { data += c; if (data.length > 1 << 16) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { reject(Object.assign(new Error('Bad JSON'), { code: 400 })); } });
+    req.on('error', reject);
+  });
+}
+
+const fail = (code, msg) => Object.assign(new Error(msg), { code });
+
+async function handle(req, res) {
+  // Only answer requests addressed to localhost, so another site cannot reach us by DNS rebinding.
+  if (!/^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host || '')) return send(res, 403, { error: 'Forbidden' });
+  const url = new URL(req.url, 'http://localhost');
+  const q = url.searchParams;
+
+  if (req.method === 'GET' && url.pathname === '/') {
+    const html = await fsp.readFile(path.join(__dirname, 'index.html'), 'utf8');
+    return send(res, 200, html.replace('__TOKEN__', TOKEN), 'text/html');
+  }
+  if (req.method === 'GET' && url.pathname.startsWith('/vendor/')) {
+    const name = url.pathname.slice(8);
+    if (!Object.hasOwn(VENDOR, name)) return send(res, 404, { error: 'Not found' });
+    return send(res, 200, await fsp.readFile(path.join(__dirname, 'vendor', name), 'utf8'), VENDOR[name]);
+  }
+  if (req.method === 'GET' && (url.pathname === '/icon.svg' || url.pathname === '/icon.png')) {
+    const type = url.pathname.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+    return send(res, 200, await fsp.readFile(path.join(__dirname, url.pathname.slice(1))), type);
+  }
+  if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
+  if (req.headers['x-dash-token'] !== TOKEN) return send(res, 401, { error: 'Session expired, reload the page' });
+
+  if (req.method === 'GET') {
+    switch (url.pathname) {
+      case '/api/state':
+        return send(res, 200, { ...(await buildState()), terms: termList(), windowsTerminal: !!WT });
+      case '/api/build': // changes whenever the page is edited, so open pages can reload themselves
+        return send(res, 200, { build: (await fsp.stat(path.join(__dirname, 'index.html'))).mtimeMs });
+      case '/api/session': {
+        const file = await findTranscript(q.get('id'));
+        const info = file ? await transcriptInfo(file) : null;
+        return send(res, 200, { messages: info ? info.messages : [] });
+      }
+      case '/api/logs': {
+        const id = q.get('id');
+        if (!/^[\w-]{1,64}$/.test(id || '')) throw fail(400, 'Bad id');
+        return send(res, 200, { text: screenText(await run(CLAUDE_BIN, ['logs', id])) });
+      }
+      case '/api/tree':
+        return send(res, 200, await listDir(q.get('root'), q.get('path')));
+      case '/api/file':
+        return send(res, 200, await readFileView(q.get('root'), q.get('path')));
+    }
+  }
+
+  if (req.method === 'POST') {
+    const body = await readBody(req);
+    switch (url.pathname) {
+      case '/api/bg': {
+        const prompt = String(body.prompt || '').trim();
+        const name = String(body.name || '').trim();
+        const cwd = String(body.cwd || '').trim().replace(/^~(?=\/|$)/, HOME);
+        if (!prompt) throw fail(400, 'Write a prompt first');
+        const st = path.isAbsolute(cwd) ? await fsp.stat(cwd).catch(() => null) : null;
+        if (!st || !st.isDirectory()) throw fail(400, 'That folder does not exist');
+        const args = ['--bg', ...(name ? ['-n', name] : []), '--', prompt];
+        return send(res, 200, { output: stripAnsi(await run(CLAUDE_BIN, args, { cwd })).trim() });
+      }
+      case '/api/term': {
+        const spec = await launchSpec(body);
+        for (const t of terms.values()) {
+          if (!spec.sessionId || t.sessionId !== spec.sessionId) continue;
+          if (!t.exited) return send(res, 200, termList().find((x) => x.id === t.id)); // already open here
+          closeTerm(t.id);
+        }
+        const t = createTerm(spec);
+        return send(res, 200, termList().find((x) => x.id === t.id));
+      }
+      case '/api/term/close':
+        closeTerm(String(body.id || ''));
+        return send(res, 200, { ok: true });
+      case '/api/external': {
+        if (!WT) throw fail(400, 'Windows Terminal was not found');
+        const spec = await launchSpec(body);
+        spawn(WT, await externalArgs(spec), { detached: true, stdio: 'ignore', env: ENV }).on('error', () => {}).unref();
+        return send(res, 200, { ok: true, sessionId: spec.sessionId });
+      }
+      case '/api/stop': {
+        if (!/^[\w-]{1,64}$/.test(body.id || '')) throw fail(400, 'Bad id');
+        return send(res, 200, { output: stripAnsi(await run(CLAUDE_BIN, ['stop', body.id])).trim() });
+      }
+    }
+  }
+  send(res, 404, { error: 'Not found' });
+}
+
+// ---------- status line install ----------
+
+async function install(remove) {
+  const settings = (await readJson(SETTINGS)) || {};
+  const current = settings.statusLine && settings.statusLine.command;
+  const ours = current && current.includes(STATUSLINE);
+  if (remove) {
+    if (!ours) return console.log('The Claude Dash status line is not installed. Nothing changed.');
+    delete settings.statusLine;
+  } else {
+    if (ours) return console.log('Already installed.');
+    if (current && !process.argv.includes('--force')) {
+      console.log(`settings.json already has a status line:\n  ${current}\nRun again with --force to replace it.`);
+      process.exitCode = 1;
+      return;
+    }
+    settings.statusLine = { type: 'command', command: `node "${STATUSLINE}"` };
+  }
+  const before = await fsp.readFile(SETTINGS, 'utf8').catch(() => '');
+  const indent = (before.match(/^\{\r?\n([ \t]+)/) || [])[1] || 2; // keep the file's own indentation
+  if (before) await fsp.writeFile(SETTINGS + '.claude-dash.bak', before);
+  await fsp.writeFile(SETTINGS, JSON.stringify(settings, null, indent) + '\n');
+  console.log(remove
+    ? 'Removed the status line from ' + SETTINGS
+    : 'Added the status line to ' + SETTINGS + '\nUsage shows up after the next reply in any terminal session.');
+}
+
+// ---------- main ----------
+
+const command = require.main === module ? process.argv[2] : 'module';
+if (command === 'module') {
+  module.exports = { externalArgs, launchSpec, WT }; // for tests
+} else if (command === 'install' || command === 'uninstall') {
+  install(command === 'uninstall');
+} else {
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e) => send(res, e.code > 0 && e.code < 600 ? e.code : 500, { error: e.message }));
+  });
+  server.on('upgrade', (req, socket) => { try { upgrade(req, socket); } catch (e) { console.error('terminal connection failed:', e); socket.destroy(); } });
+  server.on('error', (e) => {
+    console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Set PORT=<number> to pick another.` : e.message);
+    process.exit(1);
+  });
+  // Drop status snapshots of sessions that have been quiet for a week.
+  fsp.readdir(STATUS_DIR).then((names) => names.forEach(async (n) => {
+    const file = path.join(STATUS_DIR, n);
+    const st = await fsp.stat(file).catch(() => null);
+    if (st && Date.now() - st.mtimeMs > 7 * 864e5) fsp.unlink(file).catch(() => {});
+  }), () => {});
+  server.listen(PORT, '127.0.0.1', () => {
+    const address = `http://localhost:${PORT}`;
+    console.log(`Claude Dash is running at ${address}`);
+    const wsl = /microsoft/i.test(os.release());
+    let opener = null;
+    if (process.argv.includes('--app')) {
+      // Its own window with no tabs or address bar, using whichever Chromium browser is installed.
+      const browser = [
+        '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe',
+        '/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+        which('google-chrome'), which('chromium'), which('microsoft-edge'),
+      ].find((f) => f && fs.existsSync(f));
+      if (browser) opener = [browser, ['--app=' + address]];
+      else console.log('No Chrome or Edge found for --app, opening the default browser instead.');
+    }
+    if (!opener && (process.argv.includes('--open') || process.argv.includes('--app'))) {
+      opener = wsl ? ['explorer.exe', [address]] : ['xdg-open', [address]];
+    }
+    if (opener) spawn(opener[0], opener[1], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  });
+}
