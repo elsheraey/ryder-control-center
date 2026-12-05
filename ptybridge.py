@@ -7,7 +7,7 @@ stdin  -> keystrokes for the terminal
 stdout <- everything the terminal prints
 fd 3   -> resize requests, one "COLS ROWS" line each
 
-The dashboard server starts one of these per terminal, which avoids needing a
+The server starts one of these per terminal, which avoids needing a
 native Node module for pseudo-terminals.
 """
 import fcntl

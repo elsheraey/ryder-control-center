@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Claude Dash: a local dashboard for Claude Code terminal sessions.
-//   node server.js              start the dashboard (http://localhost:4517)
+// Ryder Control Center: a local control center for Claude Code terminal sessions.
+// The page is a React app in src/, built into dist/ by `npm run build` (or `npm run watch`).
+// This server has no dependencies of its own: it serves dist/ and the API.
+//   node server.js              start it (http://localhost:4517)
 //   node --watch server.js      same, and restart whenever this file is edited
 //   node server.js --open       start it and open the browser
 //   node server.js --app        start it and open it as its own window (Chrome or Edge)
@@ -19,7 +21,12 @@ const HOME = os.homedir();
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude');
 const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
 const SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
-const STATUS_DIR = path.join(HOME, '.cache', 'claude-dash', 'status');
+const APP = 'ryder-control-center';
+const NAME = 'Ryder Control Center';
+const CACHE_DIR = path.join(HOME, '.cache', APP);
+const STATUS_DIR = path.join(CACHE_DIR, 'status');
+const GROUPS_FILE = path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), APP, 'groups.json');
+const DIST = path.join(__dirname, 'dist');
 const STATUSLINE = path.join(__dirname, 'statusline.js');
 const PORT = Number(process.env.PORT) || 4517;
 const TOKEN = crypto.randomBytes(16).toString('hex');
@@ -214,6 +221,39 @@ function planUsage(snaps) {
 
 let allowedRoots = new Set();
 
+// ---------- session groups ----------
+// Groups are the user's own way of organising sessions: a name, a collapsed flag and a list of
+// session ids. A session is in at most one group. Stored as one small JSON file.
+
+function cleanGroups(input) {
+  const taken = new Set(), ids = new Set(), out = [];
+  for (const g of Array.isArray(input) ? input.slice(0, 100) : []) {
+    if (!g || typeof g !== 'object') continue;
+    let id = /^[\w-]{1,64}$/.test(g.id || '') ? g.id : crypto.randomUUID();
+    if (ids.has(id)) id = crypto.randomUUID();
+    ids.add(id);
+    const sessionIds = [];
+    for (const sid of Array.isArray(g.sessionIds) ? g.sessionIds.slice(0, 1000) : []) {
+      if (typeof sid === 'string' && UUID.test(sid) && !taken.has(sid)) { taken.add(sid); sessionIds.push(sid); }
+    }
+    const name = String(g.name || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'New group';
+    out.push({ id, name, collapsed: !!g.collapsed, sessionIds });
+  }
+  return out;
+}
+
+let groups = [];
+try { groups = cleanGroups(JSON.parse(fs.readFileSync(GROUPS_FILE, 'utf8')).groups); } catch { /* none saved yet */ }
+
+async function saveGroups(input) {
+  groups = cleanGroups(input);
+  await fsp.mkdir(path.dirname(GROUPS_FILE), { recursive: true });
+  const tmp = GROUPS_FILE + '.' + process.pid + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify({ groups }, null, 2) + '\n');
+  await fsp.rename(tmp, GROUPS_FILE);
+  return groups;
+}
+
 const buildState = cached(1500, async () => {
   const [agents, snaps, transcripts, settings] = await Promise.all([
     agentsList(), snapshots(), recentTranscripts(), readJson(SETTINGS)]);
@@ -258,6 +298,12 @@ const buildState = cached(1500, async () => {
   const recent = (await Promise.all(transcripts.filter((t) => !known.has(t.id)).slice(0, 30)
     .map((t) => describe({ sessionId: t.id, kind: 'past', status: 'ended', live: false, updatedAt: t.mtimeMs }))))
     .filter((s) => s.cwd);
+
+  // Sessions in a group stay listed even after they drop out of the most recent ones.
+  const listed = new Set([...sessions, ...recent].map((s) => s.sessionId));
+  const grouped = groups.flatMap((g) => g.sessionIds).filter((id) => !listed.has(id) && transcriptPaths.has(id));
+  recent.push(...(await Promise.all(grouped.map((id) =>
+    describe({ sessionId: id, kind: 'past', status: 'ended', live: false, updatedAt: null })))).filter((s) => s.cwd));
 
   allowedRoots = new Set([...sessions, ...recent].map((s) => s.cwd).filter(Boolean));
   const cmd = (settings && settings.statusLine && settings.statusLine.command) || '';
@@ -323,12 +369,12 @@ const termList = () => [...terms.values()].map(({ id, cwd, title, kind, sessionI
 // What to run for a "new / resume / attach / shell" request. Shared by the built-in
 // terminal and the Windows Terminal launcher.
 async function launchSpec(body) {
-  if (body.kind === 'self') { // a session that works on the dashboard's own code
+  if (body.kind === 'self') { // a session that works on this app's own code
     const prompt = String(body.prompt || '').trim().slice(0, 8000);
     if (!prompt) throw fail(400, 'Describe the change first');
     const sessionId = crypto.randomUUID();
-    return { cwd: __dirname, kind: 'self', sessionId, title: 'Dashboard change',
-      argv: [CLAUDE_PATH, '--session-id', sessionId, '-n', 'Dashboard change', '--', prompt] };
+    return { cwd: __dirname, kind: 'self', sessionId, title: 'Control Center change',
+      argv: [CLAUDE_PATH, '--session-id', sessionId, '-n', 'Control Center change', '--', prompt] };
   }
   const cwd = String(body.cwd || '').trim().replace(/^~(?=\/|$)/, HOME);
   const st = path.isAbsolute(cwd) ? await fsp.stat(cwd).catch(() => null) : null;
@@ -358,7 +404,7 @@ async function launchSpec(body) {
 // Windows Terminal and wsl.exe each re-parse their command line, so free text (folder names,
 // session names, prompts) never goes on it. It goes into a one-shot script, and the command
 // line carries only that script's path.
-const LAUNCH_DIR = path.join(HOME, '.cache', 'claude-dash', 'launch');
+const LAUNCH_DIR = path.join(CACHE_DIR, 'launch');
 const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 async function externalArgs(spec) {
   await fsp.mkdir(LAUNCH_DIR, { recursive: true });
@@ -493,8 +539,6 @@ function upgrade(req, socket) {
   }, () => socket.end(), (ping) => socket.write(wsFrame(ping, 10))));
 }
 
-const VENDOR = { 'xterm.js': 'text/javascript', 'addon-fit.js': 'text/javascript', 'addon-webgl.js': 'text/javascript', 'xterm.css': 'text/css' };
-
 // ---------- http ----------
 
 function send(res, code, body, type = 'application/json') {
@@ -514,34 +558,49 @@ function readBody(req) {
 
 const fail = (code, msg) => Object.assign(new Error(msg), { code });
 
+// The built page. Only files inside dist/ with a known type are served.
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+async function servePage(res, pathname) {
+  if (pathname === '/') {
+    const html = await fsp.readFile(path.join(DIST, 'index.html'), 'utf8').catch(() => null);
+    if (html == null) return send(res, 503, 'The page has not been built yet. Run: npm install && npm run build', 'text/plain');
+    return send(res, 200, html.replace('__TOKEN__', TOKEN), 'text/html');
+  }
+  const file = path.join(DIST, pathname);
+  const type = TYPES[path.extname(file)];
+  const data = type && file.startsWith(DIST + path.sep) ? await fsp.readFile(file).catch(() => null) : null;
+  if (!data) return send(res, 404, { error: 'Not found' });
+  return send(res, 200, data, type);
+}
+
+// Changes whenever a build writes new files, so open pages can reload themselves.
+async function buildStamp() {
+  const names = (await fsp.readdir(path.join(DIST, 'assets')).catch(() => [])).map((n) => 'assets/' + n);
+  let newest = 0;
+  for (const name of ['index.html', ...names]) {
+    const st = await fsp.stat(path.join(DIST, name)).catch(() => null);
+    if (st) newest = Math.max(newest, st.mtimeMs);
+  }
+  return newest;
+}
+
 async function handle(req, res) {
   // Only answer requests addressed to localhost, so another site cannot reach us by DNS rebinding.
   if (!/^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host || '')) return send(res, 403, { error: 'Forbidden' });
   const url = new URL(req.url, 'http://localhost');
   const q = url.searchParams;
 
-  if (req.method === 'GET' && url.pathname === '/') {
-    const html = await fsp.readFile(path.join(__dirname, 'index.html'), 'utf8');
-    return send(res, 200, html.replace('__TOKEN__', TOKEN), 'text/html');
+  if (!url.pathname.startsWith('/api/')) {
+    return req.method === 'GET' ? servePage(res, url.pathname) : send(res, 404, { error: 'Not found' });
   }
-  if (req.method === 'GET' && url.pathname.startsWith('/vendor/')) {
-    const name = url.pathname.slice(8);
-    if (!Object.hasOwn(VENDOR, name)) return send(res, 404, { error: 'Not found' });
-    return send(res, 200, await fsp.readFile(path.join(__dirname, 'vendor', name), 'utf8'), VENDOR[name]);
-  }
-  if (req.method === 'GET' && (url.pathname === '/icon.svg' || url.pathname === '/icon.png')) {
-    const type = url.pathname.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
-    return send(res, 200, await fsp.readFile(path.join(__dirname, url.pathname.slice(1))), type);
-  }
-  if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
-  if (req.headers['x-dash-token'] !== TOKEN) return send(res, 401, { error: 'Session expired, reload the page' });
+  if (req.headers['x-rcc-token'] !== TOKEN) return send(res, 401, { error: 'Session expired, reload the page' });
 
   if (req.method === 'GET') {
     switch (url.pathname) {
       case '/api/state':
-        return send(res, 200, { ...(await buildState()), terms: termList(), windowsTerminal: !!WT });
-      case '/api/build': // changes whenever the page is edited, so open pages can reload themselves
-        return send(res, 200, { build: (await fsp.stat(path.join(__dirname, 'index.html'))).mtimeMs });
+        return send(res, 200, { ...(await buildState()), groups, terms: termList(), windowsTerminal: !!WT });
+      case '/api/build':
+        return send(res, 200, { build: await buildStamp() });
       case '/api/session': {
         const file = await findTranscript(q.get('id'));
         const info = file ? await transcriptInfo(file) : null;
@@ -591,6 +650,8 @@ async function handle(req, res) {
         spawn(WT, await externalArgs(spec), { detached: true, stdio: 'ignore', env: ENV }).on('error', () => {}).unref();
         return send(res, 200, { ok: true, sessionId: spec.sessionId });
       }
+      case '/api/groups':
+        return send(res, 200, { groups: await saveGroups(body.groups) });
       case '/api/stop': {
         if (!/^[\w-]{1,64}$/.test(body.id || '')) throw fail(400, 'Bad id');
         return send(res, 200, { output: stripAnsi(await run(CLAUDE_BIN, ['stop', body.id])).trim() });
@@ -607,7 +668,7 @@ async function install(remove) {
   const current = settings.statusLine && settings.statusLine.command;
   const ours = current && current.includes(STATUSLINE);
   if (remove) {
-    if (!ours) return console.log('The Claude Dash status line is not installed. Nothing changed.');
+    if (!ours) return console.log(`The ${NAME} status line is not installed. Nothing changed.`);
     delete settings.statusLine;
   } else {
     if (ours) return console.log('Already installed.');
@@ -620,7 +681,7 @@ async function install(remove) {
   }
   const before = await fsp.readFile(SETTINGS, 'utf8').catch(() => '');
   const indent = (before.match(/^\{\r?\n([ \t]+)/) || [])[1] || 2; // keep the file's own indentation
-  if (before) await fsp.writeFile(SETTINGS + '.claude-dash.bak', before);
+  if (before) await fsp.writeFile(SETTINGS + '.' + APP + '.bak', before);
   await fsp.writeFile(SETTINGS, JSON.stringify(settings, null, indent) + '\n');
   console.log(remove
     ? 'Removed the status line from ' + SETTINGS
@@ -631,7 +692,7 @@ async function install(remove) {
 
 const command = require.main === module ? process.argv[2] : 'module';
 if (command === 'module') {
-  module.exports = { externalArgs, launchSpec, WT }; // for tests
+  module.exports = { externalArgs, launchSpec, cleanGroups, WT }; // for tests
 } else if (command === 'install' || command === 'uninstall') {
   install(command === 'uninstall');
 } else {
@@ -651,7 +712,7 @@ if (command === 'module') {
   }), () => {});
   server.listen(PORT, '127.0.0.1', () => {
     const address = `http://localhost:${PORT}`;
-    console.log(`Claude Dash is running at ${address}`);
+    console.log(`${NAME} is running at ${address}`);
     const wsl = /microsoft/i.test(os.release());
     let opener = null;
     if (process.argv.includes('--app')) {

@@ -1,0 +1,70 @@
+// Shapes of what server.js returns. Fields that come from Claude Code's own files are
+// optional, since those formats can change.
+
+export interface Ctx { pct?: number; size?: number; tokens?: number; exact: boolean }
+
+export interface Session {
+  sessionId: string;
+  termId?: string;
+  title: string;
+  cwd: string | null;
+  kind?: string;
+  status: string;
+  state?: string;
+  live: boolean;
+  startedAt?: number;
+  updatedAt?: number | null;
+  entrypoint?: string | null;
+  pid?: number;
+  id?: string;
+  shortId?: string;
+  model?: string | null;
+  effort?: string | null;
+  branch?: string | null;
+  pr?: { url?: string; number?: number } | null;
+  cost?: { total_cost_usd?: number; total_lines_added?: number; total_lines_removed?: number } | null;
+  ctx?: Ctx | null;
+}
+
+export interface Term {
+  id: string;
+  cwd: string;
+  title: string;
+  kind: string;
+  sessionId: string | null;
+  startedAt: number;
+  exited: boolean;
+}
+
+export interface Limit { used_percentage: number; resets_at?: number; used_usd?: number; limit_usd?: number }
+export interface Usage { updatedAt: number; five_hour?: Limit; seven_day?: Limit; spend_limit?: Limit }
+
+export interface Group { id: string; name: string; collapsed: boolean; sessionIds: string[] }
+
+export interface State {
+  now: number;
+  home: string;
+  usage: Usage | null;
+  statusLine: 'ours' | 'other' | 'none';
+  sessions: Session[];
+  recent: Session[];
+  terms: Term[];
+  groups: Group[];
+  windowsTerminal: boolean;
+}
+
+export type Tab = 'term' | 'chat' | 'files' | 'logs';
+
+export interface Part { t: 'text' | 'tool'; text?: string; name?: string; hint?: string }
+export interface Message { role: 'user' | 'assistant'; ts?: string; parts: Part[] }
+
+export interface LaunchSpec {
+  kind: 'self' | 'claude' | 'resume' | 'attach' | 'shell';
+  cwd?: string | null;
+  name?: string;
+  prompt?: string;
+  sessionId?: string;
+  bgId?: string;
+}
+
+export type DialogMode = 'term' | 'bg' | 'self';

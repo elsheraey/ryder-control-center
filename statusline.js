@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Claude Code status line command. Does two things with the JSON Claude Code
-// sends on stdin: saves it as a snapshot for the dashboard, and prints a
+// sends on stdin: saves it as a snapshot for Ryder Control Center, and prints a
 // one-line summary (model, context, plan usage) for the terminal.
 'use strict';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const DIR = path.join(os.homedir(), '.cache', 'claude-dash', 'status');
+const DIR = path.join(os.homedir(), '.cache', 'ryder-control-center', 'status');
 
 let raw = '';
 process.stdin.on('data', (c) => (raw += c)).on('end', () => {
