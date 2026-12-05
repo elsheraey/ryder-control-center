@@ -7,7 +7,9 @@ import { toast } from '../toast';
 let lastFolder = '';
 
 // New session with options: the folder, a name, and where it runs.
-export function LaunchDialog({ folders, defaultFolder, windowsTerminal, onOpen, onStarted, onClose }: {
+export function LaunchDialog({ folders, defaultFolder, windowsTerminal, openIn, onOpenIn, onOpen, onStarted, onClose }: {
+  openIn: 'here' | 'wt' | null;          // the remembered choice
+  onOpenIn: (v: 'here' | 'wt') => void;  // remember a new one
   folders: string[]; defaultFolder: string; windowsTerminal: boolean;
   onOpen: (spec: LaunchSpec, external: boolean) => Promise<void>;
   onStarted: () => void;
@@ -18,11 +20,7 @@ export function LaunchDialog({ folders, defaultFolder, windowsTerminal, onOpen, 
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
   // 'here' is a tab in this app, 'wt' is Windows Terminal, 'bg' is a background session that works from a prompt.
-  const [where, setWhere] = useState(() => {
-    let saved: string | null = null;
-    try { saved = localStorage.getItem('where'); } catch { /* use the default */ }
-    return saved === 'wt' && windowsTerminal ? 'wt' : 'here';
-  });
+  const [where, setWhere] = useState<string>(openIn === 'wt' && windowsTerminal ? 'wt' : 'here');
   const bg = where === 'bg';
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,7 +35,7 @@ export function LaunchDialog({ folders, defaultFolder, windowsTerminal, onOpen, 
         toast('Background session started');
         setTimeout(onStarted, 800);
       } else {
-        try { localStorage.setItem('where', where); } catch { /* not remembered */ }
+        if (where === 'wt' || where === 'here') onOpenIn(where);
         await onOpen({ kind: 'claude', cwd, name }, windowsTerminal && where === 'wt');
       }
       onClose();

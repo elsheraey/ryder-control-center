@@ -25,7 +25,9 @@ const APP = 'ryder-control-center';
 const NAME = 'Ryder Control Center';
 const CACHE_DIR = path.join(HOME, '.cache', APP);
 const STATUS_DIR = path.join(CACHE_DIR, 'status');
-const GROUPS_FILE = path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), APP, 'groups.json');
+const CONFIG_DIR = path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), APP);
+const GROUPS_FILE = path.join(CONFIG_DIR, 'groups.json');
+const UI_FILE = path.join(CONFIG_DIR, 'ui.json');
 const DIST = path.join(__dirname, 'dist');
 const STATUSLINE = path.join(__dirname, 'statusline.js');
 const PORT = Number(process.env.PORT) || 4517;
@@ -309,9 +311,10 @@ const buildState = cached(1500, async () => {
     .map((t) => describe({ sessionId: t.id, kind: 'past', status: 'ended', live: false, updatedAt: t.mtimeMs }))))
     .filter((s) => s.cwd);
 
-  // Sessions in a group stay listed even after they drop out of the most recent ones.
+  // Sessions in a group or open as a tab stay listed even after they drop out of the most recent ones.
   const listed = new Set([...sessions, ...recent].map((s) => s.sessionId));
-  const grouped = groups.flatMap((g) => g.sessionIds).filter((id) => !listed.has(id) && transcriptPaths.has(id));
+  const kept = [...new Set([...groups.flatMap((g) => g.sessionIds), ...(ui.tabs || [])])];
+  const grouped = kept.filter((id) => !listed.has(id) && transcriptPaths.has(id));
   recent.push(...(await Promise.all(grouped.map((id) =>
     describe({ sessionId: id, kind: 'past', status: 'ended', live: false, updatedAt: null })))).filter((s) => s.cwd));
 
@@ -326,6 +329,39 @@ const buildState = cached(1500, async () => {
     recent,
   };
 });
+
+// ---------- window state ----------
+// What the window needs to come back as it was: the open tabs and their order, the session
+// in front, where new sessions open. It is kept here, in one small file, and not in the
+// browser, so it does not depend on which browser or profile shows the app.
+
+const TAB_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|term:[0-9a-f]{1,32})$/;
+const idList = (v, max) => [...new Set((Array.isArray(v) ? v : []).filter((id) => typeof id === 'string' && TAB_ID.test(id)))].slice(0, max);
+
+function cleanUi(input) {
+  const v = input && typeof input === 'object' ? input : {};
+  return {
+    tabs: Array.isArray(v.tabs) ? idList(v.tabs, 200) : null, // null until the window has set them up once
+    closedWhileRunning: idList(v.closedWhileRunning, 200),
+    selected: typeof v.selected === 'string' && TAB_ID.test(v.selected) ? v.selected : null,
+    openIn: v.openIn === 'wt' || v.openIn === 'here' ? v.openIn : null,
+  };
+}
+
+let ui = cleanUi(null);
+try { ui = cleanUi(JSON.parse(fs.readFileSync(UI_FILE, 'utf8'))); } catch { /* none saved yet */ }
+
+// Merge the fields that were sent into the saved state.
+async function saveUi(patch) {
+  const next = { ...ui };
+  for (const k of ['tabs', 'closedWhileRunning', 'selected', 'openIn']) if (patch && k in patch) next[k] = patch[k];
+  ui = cleanUi(next);
+  await fsp.mkdir(CONFIG_DIR, { recursive: true });
+  const tmp = UI_FILE + '.' + process.pid + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify(ui, null, 2) + '\n');
+  await fsp.rename(tmp, UI_FILE);
+  return ui;
+}
 
 // ---------- files ----------
 
@@ -609,7 +645,7 @@ async function handle(req, res) {
     switch (url.pathname) {
       case '/api/state':
         loadGroups();
-        return send(res, 200, { ...(await buildState()), groups, terms: termList(), windowsTerminal: !!WT });
+        return send(res, 200, { ...(await buildState()), groups, ui, terms: termList(), windowsTerminal: !!WT });
       case '/api/build':
         return send(res, 200, { build: await buildStamp() });
       case '/api/session': {
@@ -663,6 +699,8 @@ async function handle(req, res) {
       }
       case '/api/groups':
         return send(res, 200, { groups: await saveGroups(body.groups) });
+      case '/api/ui':
+        return send(res, 200, { ui: await saveUi(body) });
       case '/api/stop': {
         if (!/^[\w-]{1,64}$/.test(body.id || '')) throw fail(400, 'Bad id');
         return send(res, 200, { output: stripAnsi(await run(CLAUDE_BIN, ['stop', body.id])).trim() });
@@ -703,7 +741,7 @@ async function install(remove) {
 
 const command = require.main === module ? process.argv[2] : 'module';
 if (command === 'module') {
-  module.exports = { externalArgs, launchSpec, cleanGroups, WT }; // for tests
+  module.exports = { externalArgs, launchSpec, cleanGroups, cleanUi, WT }; // for tests
 } else if (command === 'install' || command === 'uninstall') {
   install(command === 'uninstall');
 } else {

@@ -41,6 +41,9 @@ export interface Usage { updatedAt: number; five_hour?: Limit; seven_day?: Limit
 
 export interface Group { id: string; name: string; collapsed: boolean; sessionIds: string[] }
 
+// The window state the server keeps (see "window state" in server.js).
+export interface Ui { tabs: string[] | null; closedWhileRunning: string[]; selected: string | null; openIn: 'here' | 'wt' | null }
+
 export interface State {
   now: number;
   home: string;
@@ -50,6 +53,7 @@ export interface State {
   recent: Session[];
   terms: Term[];
   groups: Group[];
+  ui: Ui;
   windowsTerminal: boolean;
 }
 

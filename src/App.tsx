@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Group, LaunchSpec, Session, State, Tab, Term } from './types';
+import type { Group, LaunchSpec, Session, State, Tab, Term, Ui } from './types';
 import { api, message } from './api';
 import { allSessions, bgId, isLive, statusOf, termOf } from './sessions';
 import { pruneTerminals } from './terminal';
@@ -8,7 +8,7 @@ import { APP_NAME, SidebarFooter } from './components/Usage';
 import { SessionList } from './components/SessionList';
 import { SessionHead, tabsFor } from './components/SessionHead';
 import { SessionTabs } from './components/SessionTabs';
-import { KEEP_LISTED, TABS_STORAGE_KEY, VSCODE_TABS, keepListed, loadClosed, loadTabs, placeTab, sameIds, saveClosed, saveTabs, userGroups, withKeepListed } from './tabs';
+import { KEEP_LISTED, VSCODE_TABS, clearBrowserState, placeTab, sameIds, sameOrder, takeBrowserState, userGroups } from './tabs';
 import { ChatPane, LogsPane, TerminalPane } from './components/Panes';
 import { FilesPane } from './components/FilesPane';
 import { LaunchDialog } from './components/LaunchDialog';
@@ -18,8 +18,6 @@ import { Pups } from './components/Pups';
 const [hashSel, hashTab, ...hashFile] = decodeURIComponent(location.hash.slice(1)).split('/');
 const START = { sel: hashSel || null, tab: (hashTab || 'chat') as Tab, file: hashFile.join('/') };
 
-const saved = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
-
 export function App() {
   const [st, setSt] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +25,22 @@ export function App() {
   const [tab, setTab] = useState<Tab>(START.tab);
   const [dialog, setDialog] = useState(false); // the "new session with options" dialog
   const wanted = useRef<string | null>(null); // a session started in Windows Terminal, selected once it appears
-  // Session tabs (see tabs.ts). null until they have been set up for the first time.
-  const [openTabs, setOpenTabs] = useState<string[] | null>(loadTabs);
-  const closedWhileRunning = useRef(new Set(loadClosed())); // running sessions whose tab was closed on purpose
+  // Session tabs (see tabs.ts). null until the server's saved window state has been read.
+  const [openTabs, setOpenTabs] = useState<string[] | null>(null);
+  const [openIn, setOpenIn] = useState<Ui['openIn']>(null); // where "new session with options" opens by default
+  const closedWhileRunning = useRef(new Set<string>()); // running sessions whose tab was closed on purpose
   const started = useRef(false);
+  const lastSelected = useRef<string | null>(null); // the session that was in front last time
   const missingSince = useRef(new Map<string, number>()); // tabs whose session the server does not list, and since when
-  const setTabs = (ids: string[]) => { setOpenTabs(ids); saveTabs(ids); };
+  // Window state is saved on the server. After a change made here, answers that were already
+  // on their way are not allowed to undo it for a few seconds.
+  const uiWrite = useRef(0);
+  const browserCleared = useRef(false);
+  const pushUi = (patch: Partial<Ui>) => {
+    uiWrite.current = Date.now();
+    api('/api/ui', patch).catch((e) => toast(message(e)));
+  };
+  const setTabs = (ids: string[]) => { setOpenTabs(ids); pushUi({ tabs: ids, closedWhileRunning: [...closedWhileRunning.current] }); };
   const localGroups = useRef<{ groups: Group[]; until: number } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -67,13 +75,6 @@ export function App() {
     return () => removeEventListener('beforeunload', guard);
   }, []);
 
-  // Another window of the app changed the tabs: follow it, so two windows do not disagree.
-  useEffect(() => {
-    const sync = (ev: StorageEvent) => { if (ev.key === TABS_STORAGE_KEY) setOpenTabs(loadTabs()); };
-    addEventListener('storage', sync);
-    return () => removeEventListener('storage', sync);
-  }, []);
-
   const rows = useMemo(() => (st ? allSessions(st) : []), [st]);
 
   // Keep the tabs in step with what is running.
@@ -81,14 +82,41 @@ export function App() {
     if (!st) return;
     const listed = new Set(rows.map((r) => r.sessionId));
     const running = rows.filter((r) => isLive(st, r)).map((r) => r.sessionId);
-    // First time in this browser: start from the tabs VS Code had open (if they were imported) or the
-    // tabs another browser left on the server's hidden list, plus whatever is running.
-    const fromServer = (ids: string[]) => st.groups.filter((g) => ids.includes(g.id)).flatMap((g) => g.sessionIds).filter((id) => listed.has(id));
-    const imported = fromServer([VSCODE_TABS]); // a fresh VS Code import: its tabs join the ones already open
-    const before = openTabs ? [...openTabs, ...imported.filter((id) => !openTabs.includes(id))] : fromServer([VSCODE_TABS, KEEP_LISTED]);
+    const fromGroups = (ids: string[]) => st.groups.filter((g) => ids.includes(g.id)).flatMap((g) => g.sessionIds).filter((id) => listed.has(id));
     const closed = closedWhileRunning.current;
+    let before: string[];
+    if (openTabs === null) {
+      if (st.ui.tabs) { // the saved window state
+        clearBrowserState(); // the server has it: nothing needs to stay in the browser
+        for (const id of st.ui.closedWhileRunning) closed.add(id);
+        lastSelected.current = st.ui.selected;
+        setOpenIn(st.ui.openIn);
+        setOpenTabs(st.ui.tabs);
+        return;
+      }
+      // Nothing saved yet. Move over what earlier versions kept in the browser, or start from
+      // the tabs the VS Code import left, plus whatever is running.
+      const old = takeBrowserState();
+      for (const id of old.closed) closed.add(id);
+      lastSelected.current = old.selected;
+      const where = old.openIn === 'wt' || old.openIn === 'here' ? old.openIn : null;
+      setOpenIn(where);
+      pushUi({ openIn: where, selected: old.selected });
+      before = old.tabs || fromGroups([VSCODE_TABS, KEEP_LISTED]);
+    } else {
+      if (st.ui.tabs && !browserCleared.current) { browserCleared.current = true; clearBrowserState(); } // safely stored now
+      // Another window of the app changed the tabs: follow it, so two windows do not disagree.
+      if (st.ui.tabs && Date.now() - uiWrite.current > 4000 && !sameOrder(st.ui.tabs, openTabs)) {
+        closed.clear();
+        for (const id of st.ui.closedWhileRunning) closed.add(id);
+        setOpenTabs(st.ui.tabs);
+        return;
+      }
+      const imported = fromGroups([VSCODE_TABS]); // a fresh VS Code import: its tabs join the ones already open
+      before = [...openTabs, ...imported.filter((id) => !openTabs.includes(id))];
+    }
+    const closedCount = closed.size;
     for (const id of [...closed]) if (!running.includes(id)) closed.delete(id); // it stopped: forget the dismissal
-    saveClosed([...closed]);
     // A tab whose session stays unlisted has nothing behind it (a session closed before it said
     // anything, or a conversation that was deleted). Give it a moment, since a session that was
     // just started or just tabbed can take a few seconds to be listed, then drop the tab.
@@ -100,14 +128,14 @@ export function App() {
       ...before.filter((id) => !gone(id)),
       ...running.filter((id) => !before.includes(id) && !closed.has(id)), // a session that starts gets a tab
     ];
-    if (openTabs === null || !sameIds(next, openTabs) || next.length !== openTabs.length) setTabs(next);
+    if (openTabs === null || !sameIds(next, openTabs)) setTabs(next);
+    else if (closed.size !== closedCount) pushUi({ closedWhileRunning: [...closed] });
   }, [st, rows, openTabs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keep tabbed sessions listed by the server (see tabs.ts), and retire the imported VS Code group.
+  // The two groups that are not real groups have been turned into tabs by now: remove them.
   useEffect(() => {
     if (!st || openTabs === null) return;
-    const have = st.groups.find((g) => g.id === KEEP_LISTED)?.sessionIds || [];
-    if (st.groups.some((g) => g.id === VSCODE_TABS) || !sameIds(keepListed(openTabs, st.groups), have)) saveGroups(userGroups(st.groups));
+    if (st.groups.some((g) => g.id === VSCODE_TABS || g.id === KEEP_LISTED)) saveGroups(userGroups(st.groups));
   }, [st, openTabs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the selection valid as sessions come and go.
@@ -120,13 +148,16 @@ export function App() {
       wanted.current = null;
     } else if (!started.current) { // on load: the linked or last session, else the first tab
       started.current = true;
-      if (!exists(sel)) setSel([START.sel, saved('sel'), ...openTabs].find(exists) || null);
+      if (!exists(sel)) setSel([START.sel, lastSelected.current, ...openTabs].find(exists) || null);
     } else if (sel && !exists(sel)) {
       setSel(openTabs.find(exists) || null);
     }
   }, [st, rows, sel, openTabs]);
 
-  useEffect(() => { if (sel) { try { localStorage.setItem('sel', sel); } catch { /* not remembered */ } } }, [sel]);
+  // Remember the session in front, so the window comes back on it.
+  useEffect(() => {
+    if (sel && started.current && sel !== lastSelected.current) { lastSelected.current = sel; pushUi({ selected: sel }); }
+  }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = rows.find((r) => r.sessionId === sel) || null;
   const tabs = st && s ? tabsFor(st, s) : [];
@@ -161,7 +192,7 @@ export function App() {
   function closeTab(id: string) {
     if (!openTabs || !st) return;
     const target = rows.find((r) => r.sessionId === id);
-    if (target && isLive(st, target)) closedWhileRunning.current.add(id);
+    if (target && isLive(st, target)) closedWhileRunning.current.add(id); // saved with the tabs just below
     if (id === sel) { // move to the tab on the right, else the one on the left
       const at = openTabs.indexOf(id), rest = openTabs.filter((x) => x !== id);
       setSel(at < 0 ? rest[rest.length - 1] || null : rest[Math.min(at, rest.length - 1)] || null);
@@ -198,9 +229,7 @@ export function App() {
     try { await api('/api/stop', { id: bgId(target) }); toast('Stopped'); refresh(); } catch (e) { toast(message(e)); }
   }
 
-  // `mine` are the person's own groups. The hidden group that keeps tabbed sessions listed is added here.
-  function saveGroups(mine: Group[]) {
-    const groups = withKeepListed(mine, openTabs || []);
+  function saveGroups(groups: Group[]) {
     localGroups.current = { groups, until: Date.now() + 4000 };
     setSt((prev) => prev && { ...prev, groups });
     api<{ groups: Group[] }>('/api/groups', { groups }).then(
@@ -238,7 +267,7 @@ export function App() {
       </main>
       <Pups ids={rows.filter((r) => isLive(st, r)).map((r) => r.sessionId)} />
       {dialog && (
-        <LaunchDialog folders={folders} defaultFolder={(s && s.cwd) || folders[0] || ''}
+        <LaunchDialog openIn={openIn} onOpenIn={(v) => { setOpenIn(v); pushUi({ openIn: v }); }} folders={folders} defaultFolder={(s && s.cwd) || folders[0] || ''}
           windowsTerminal={st.windowsTerminal} onOpen={open} onStarted={refresh} onClose={() => setDialog(false)} />
       )}
       <Toast />

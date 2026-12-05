@@ -48,7 +48,8 @@ change.
   VS Code extension (read from VS Code's `state.vscdb`). Safe to run again; it skips groups
   it already copied.
 
-Data outside this folder: groups in `~/.config/ryder-control-center/groups.json`, usage
+Data outside this folder: groups and window state in `~/.config/ryder-control-center/`
+(`groups.json`, `ui.json`), usage
 snapshots and logs in `~/.cache/ryder-control-center/`.
 
 ## How changes reach the open app
@@ -80,10 +81,13 @@ snapshots and logs in `~/.cache/ryder-control-center/`.
   running or not. The left bar lists everything that is not open as a tab. A single click
   in the left bar previews a session (an italic tab that the next click replaces), a
   double-click keeps it as a tab, and a session that starts running gets a tab by itself.
-  Closing a tab never stops a session. See `src/tabs.ts`: the tab list is in the browser's
-  storage, and tabbed sessions that are in no group are also written to one hidden group
-  (`tabs-keep-listed`) so the server keeps listing them. Move the tab list into the server
-  when it is next safe to restart it, and drop the hidden group then.
+  Closing a tab never stops a session.
+- Nothing is kept in the browser. The open tabs and their order, the session in front and
+  the "open in" choice are window state, saved by the server in
+  `~/.config/ryder-control-center/ui.json` ("window state" in `server.js`, `POST /api/ui`).
+  The page keeps a working copy and sends each change; do not add `localStorage` or
+  `sessionStorage` for anything. `takeBrowserState` in `src/tabs.ts` only moves data out of
+  the browser that earlier versions left there.
 - Session groups follow the VS Code extension's model: a group has a name, a collapsed
   flag and a list of session ids, and a session is in at most one group. The page sends the
   whole list to `POST /api/groups`; `cleanGroups` in `server.js` enforces the rules.
