@@ -4,11 +4,13 @@
    --accent is for fills (a calm blue), --accent-ink for small accent text, --stripe for yellow trim. */
 :root {
   color-scheme: dark;
-  --bg: #050a17; --panel: #0a1226; --raised: #131e3b; --line: #1c2b50;
-  --text: #e9eeff; --muted: #8fa0c6; --faint: #5d709b;
+  /* Kept soft on purpose: a lifted navy and off-white text, since near-black with bright
+     white makes letters glow and is tiring over long sessions. */
+  --bg: #0f1626; --panel: #151d31; --raised: #1e2942; --line: #2a3654;
+  --text: #d3dbee; --muted: #9aa7c4; --faint: #6f7da0;
   --accent: #2f6ac4; --accent-ink: #8db9ff; --stripe: #f7c92f;
   --ok: #45c46a; --warn: #f7c92f; --bad: #ff6b6b; --info: #4db5ff;
-  --brand: #0a2352; --brand-deep: #061738; --term: #03070f;
+  --brand: #0a2352; --brand-deep: #061738; --term: #0d1422;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: light) {
