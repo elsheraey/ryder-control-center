@@ -14,7 +14,7 @@ change.
   - `App.tsx`: state, polling, selection, and the actions (open, stop, save groups).
   - `components/`: `Usage` (plan usage and the panel at the bottom of the left bar), `SessionList` (rows and groups),
     `SessionTabs` (the open tabs), `SessionHead` (title, cards, pane tabs), `Panes` (terminal, conversation, background output),
-    `FilesPane`, `LaunchDialog`, `NameDialog`, `Menu`, `Pups`, `Butterflies`.
+    `FilesPane`, `LaunchDialog`, `NameDialog`, `Menu`, `Pups`.
   - `sessions.ts`, `groups.ts`, `tabs.ts`, `format.ts`: pure helpers. `types.ts`: what the server returns.
   - `terminal.ts`: the xterm.js terminals, kept outside React on purpose.
   - `styles.css`: all the styling, plain CSS with variables at the top. The palette is

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DialogMode, Group, LaunchSpec, Session, State, Tab, Term } from './types';
+import type { Group, LaunchSpec, Session, State, Tab, Term } from './types';
 import { api, message } from './api';
 import { allSessions, bgId, isLive, statusOf, termOf } from './sessions';
 import { pruneTerminals } from './terminal';
@@ -25,7 +25,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(START.sel);
   const [tab, setTab] = useState<Tab>(START.tab);
-  const [dialog, setDialog] = useState<DialogMode | null>(null);
+  const [dialog, setDialog] = useState(false); // the "new session with options" dialog
   const wanted = useRef<string | null>(null); // a session started in Windows Terminal, selected once it appears
   // Session tabs (see tabs.ts). null until they have been set up for the first time.
   const [openTabs, setOpenTabs] = useState<string[] | null>(loadTabs);
@@ -217,8 +217,8 @@ export function App() {
     <>
       <main>
         <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab}
-          onNew={newSession} onNewWithOptions={() => setDialog('term')} onGroups={saveGroups}
-          footer={<SidebarFooter st={st} rows={rows} onChangeApp={() => setDialog('self')} />} />
+          onNew={newSession} onNewWithOptions={() => setDialog(true)} onGroups={saveGroups}
+          footer={<SidebarFooter st={st} />} />
         <section>
           <SessionTabs st={view} rows={rows} tabs={openTabs} sel={sel} onSelect={select} onClose={closeTab}
             onKeep={keepTab} onNew={() => newSession((s && s.cwd) || folders[0] || st.home)}
@@ -238,8 +238,8 @@ export function App() {
       </main>
       <Pups ids={rows.filter((r) => isLive(st, r)).map((r) => r.sessionId)} />
       {dialog && (
-        <LaunchDialog mode={dialog} folders={folders} defaultFolder={(s && s.cwd) || folders[0] || ''}
-          windowsTerminal={st.windowsTerminal} onOpen={open} onStarted={refresh} onClose={() => setDialog(null)} />
+        <LaunchDialog folders={folders} defaultFolder={(s && s.cwd) || folders[0] || ''}
+          windowsTerminal={st.windowsTerminal} onOpen={open} onStarted={refresh} onClose={() => setDialog(false)} />
       )}
       <Toast />
     </>

@@ -1,6 +1,5 @@
-import type { Limit, Session, State } from '../types';
+import type { Limit, State } from '../types';
 import { ago, level, until } from '../format';
-import { isLive, statusOf } from '../sessions';
 
 export const APP_NAME = 'Ryder Control Center';
 
@@ -47,19 +46,7 @@ function PlanUsage({ st }: { st: State }) {
   );
 }
 
-// The panel at the bottom of the left bar: plan usage, a count of what is open, and the
-// button for changing the app itself. (This used to be a header band across the top.)
-export function SidebarFooter({ st, rows, onChangeApp }: { st: State; rows: Session[]; onChangeApp: () => void }) {
-  const live = rows.filter((s) => isLive(st, s));
-  const need = live.filter((s) => statusOf(st, s)[1] === 'wait').length;
-  const busy = live.filter((s) => statusOf(st, s)[1] === 'busy').length;
-  return (
-    <div className="ufoot">
-      <PlanUsage st={st} />
-      <div className="urow">
-        <span className="counts">{`${live.length} open · ${busy} working` + (need ? ` · ${need} need you` : '')}</span>
-        <button className="btn" title="Describe a change and Claude edits this app" onClick={onChangeApp}>Change this app</button>
-      </div>
-    </div>
-  );
+// The panel at the bottom of the left bar: plan usage.
+export function SidebarFooter({ st }: { st: State }) {
+  return <div className="ufoot"><PlanUsage st={st} /></div>;
 }

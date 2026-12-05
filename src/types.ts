@@ -66,5 +66,3 @@ export interface LaunchSpec {
   sessionId?: string;
   bgId?: string;
 }
-
-export type DialogMode = 'term' | 'self';

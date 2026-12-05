@@ -49,12 +49,10 @@ code, pre { font-family: var(--mono); font-size: 12.5px; }
 main { display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
 aside { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .alist { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 10px 24px; }
-/* plan usage and app controls, fixed at the bottom of the left bar */
+/* plan usage, fixed at the bottom of the left bar */
 .ufoot { flex: none; padding: 10px 12px 10px; border-top: 1px solid var(--line); background: var(--panel); }
 .ufoot .usage { margin: 0; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .ufoot .meter { grid-template-columns: 82px 1fr auto; }
-.ufoot .urow { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.ufoot .counts { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .top { display: flex; gap: 6px; }
 .top .btn { padding: 8px 10px; }
 .new { flex: 1; padding: 9px; border-radius: 9px; background: var(--accent); color: #fff; font-weight: 600; }
@@ -87,21 +85,6 @@ aside { border-right: 1px solid var(--line); display: flex; flex-direction: colu
 .stabs .plus { flex: none; width: 26px; height: 26px; border-radius: 7px; color: var(--muted); font-size: 16px; line-height: 1; }
 .stabs .plus:hover, .stabs .plus.dragover { background: var(--raised); color: var(--text); }
 .stabs-empty { padding: 5px 8px; color: var(--faint); font-size: 12.5px; white-space: nowrap; }
-
-/* butterflies: decoration only, in a layer over the tab strip that ignores the mouse */
-.stabs { position: relative; }
-.flutter { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
-.fly { position: absolute; left: 0; top: 0; transition: transform 0s ease-in-out; will-change: transform; }
-.flyturn { display: block; transition: rotate .5s ease; animation: drift .9s ease-in-out infinite alternate; }
-.fly svg { display: block; overflow: visible; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .45)); }
-.fly .wing { transform-origin: 12px 10px; animation: flap .16s ease-in-out infinite alternate; }
-.fly .wing.r { animation-name: flap-r; }
-.fly.rest .wing { animation-duration: 1.1s; }
-.fly.rest .flyturn { animation: none; }
-@keyframes flap { from { transform: scaleX(1); } to { transform: scaleX(.22); } }
-@keyframes flap-r { from { transform: scaleX(-1); } to { transform: scaleX(-.22); } }
-@keyframes drift { from { translate: 0 -2px; } to { translate: 0 2px; } }
-@media (prefers-reduced-motion: reduce) { .fly .wing, .flyturn { animation: none; } .fly .wing.r { transform: scaleX(-1); } }
 
 /* session groups */
 .gsec { margin-top: 14px; }

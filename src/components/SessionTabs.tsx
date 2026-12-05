@@ -5,7 +5,6 @@ import { base } from '../format';
 import { statusOf } from '../sessions';
 import { groupOf } from '../groups';
 import { DRAG_TYPE } from '../tabs';
-import { Butterflies } from './Butterflies';
 
 // The tab strip across the top of the main area. `tabs` are the kept tabs. When the selected
 // session is not one of them it shows as one extra tab in italics (a preview, as in VS Code):
@@ -64,7 +63,6 @@ export function SessionTabs({ st, rows, tabs, sel, onSelect, onClose, onKeep, on
       })}
       {!shown.length && <span className="stabs-empty">No tabs open. Pick a session on the left.</span>}
       <button className={'plus' + (over === 'end' ? ' dragover' : '')} title="New session" aria-label="New session" onClick={onNew}>+</button>
-      <Butterflies />
     </div>
   );
 }
