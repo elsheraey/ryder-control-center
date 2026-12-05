@@ -5,6 +5,14 @@ usage, conversation and file views, and launching sessions. The owner changes it
 prompting, often while it is running, so the priority is that it stays small and easy to
 change.
 
+## Lessons
+
+`LESSONS.md` is the owner's log of product lessons learned while building and using this
+app. Building it is also how they practise product thinking, so that file matters as much
+as the code. When the owner states a lesson, add it there in the file's format, in their
+voice. Do not add lessons of your own, but do point out when a change looks like it
+carries one.
+
 ## Layout
 
 - `server.js`: the Node server, built-in modules only. Session list, usage, groups, file
