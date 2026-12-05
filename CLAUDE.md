@@ -35,7 +35,10 @@ change.
   tells from the window title, so keep the session title in `document.title`.
 - `app.sh`: desktop app launcher. Starts the server and the build watcher, then opens the
   page in a Chrome or Edge app window. `app.sh install` adds Start Menu and Desktop
-  shortcuts, `app.sh stop` stops everything.
+  shortcuts, `app.sh stop` stops everything. The shortcuts are made by
+  `windows/shortcuts.ps1`, which also gives them the app id Chrome uses for the app window
+  (`Chrome.localhost_/`), so that pinning the window to the taskbar pins this app with its
+  own icon and not Chrome.
 - `public/icon.svg`: the app icon. `icon.png` and `icon.ico` are rendered from it; after
   changing the SVG, re-render both (headless Chrome screenshot at 256x256 with
   `--default-background-color=00000000`, then wrap the PNG in an ICO header) and run

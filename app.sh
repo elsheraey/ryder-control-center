@@ -22,10 +22,6 @@ export PATH="$HOME/.local/bin:$PATH"
 
 up() { curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/"; }
 
-# Run a PowerShell script given as text. Encoded so no quoting survives the trip.
-ps() { "$POWERSHELL" -NoProfile -EncodedCommand "$(printf '%s' "\$ProgressPreference = 'SilentlyContinue'; $1" | iconv -t UTF-16LE | base64 -w0)"; }
-psq() { printf "'%s'" "${1//\'/\'\'}"; }
-
 open_window() {
   local b
   for b in "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe" \
@@ -56,33 +52,13 @@ case "${1:-}" in
   install)
     [ -x "$POWERSHELL" ] || { echo "Shortcuts are only supported on Windows with WSL." >&2; exit 1; }
     case "$DIR" in *\"*) echo "The folder path contains a double quote, which a shortcut cannot carry." >&2; exit 1;; esac
-    ps "
-      \$ErrorActionPreference = 'Stop'
-      \$store = Join-Path \$env:LOCALAPPDATA 'RyderControlCenter'
-      New-Item -ItemType Directory -Force -Path \$store | Out-Null
-      Copy-Item -LiteralPath $(psq "$(wslpath -w "$DIR/public/icon.ico")") -Destination (Join-Path \$store 'icon.ico') -Force
-      \$shell = New-Object -ComObject WScript.Shell
-      foreach (\$folder in 'Programs', 'Desktop') {
-        \$link = \$shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath(\$folder)) $(psq "$NAME.lnk")))
-        \$link.TargetPath = Join-Path \$env:SystemRoot 'System32\\conhost.exe'
-        \$link.Arguments = $(psq "--headless wsl.exe -d $WSL_DISTRO_NAME -e /bin/bash \"$DIR/app.sh\"")
-        \$link.IconLocation = (Join-Path \$store 'icon.ico') + ',0'
-        \$link.Description = 'Claude Code sessions, usage and files'
-        \$link.WindowStyle = 7
-        \$link.Save()
-        Write-Output (\$link.FullName)
-      }
-    " | tr -d '\r'
+    "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$DIR/windows/shortcuts.ps1")" \
+      -Action install -Distro "$WSL_DISTRO_NAME" -AppSh "$DIR/app.sh" -Icon "$(wslpath -w "$DIR/public/icon.ico")" < /dev/null | tr -d '\r'
     exit "${PIPESTATUS[0]}"
     ;;
   uninstall)
     [ -x "$POWERSHELL" ] || exit 0
-    ps "
-      foreach (\$folder in 'Programs', 'Desktop') {
-        Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath(\$folder)) $(psq "$NAME.lnk")) -ErrorAction SilentlyContinue
-      }
-      Remove-Item -LiteralPath (Join-Path \$env:LOCALAPPDATA 'RyderControlCenter') -Recurse -ErrorAction SilentlyContinue
-    "
+    "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$DIR/windows/shortcuts.ps1")" -Action uninstall < /dev/null
     exit 0
     ;;
   '') ;;
