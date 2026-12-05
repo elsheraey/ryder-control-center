@@ -197,7 +197,7 @@ export function App() {
   const folders = [...new Set(rows.map((r) => r.cwd).filter((d): d is string => !!d))];
   return (
     <>
-      <Header st={st} rows={rows} onChangeApp={() => setDialog('self')} />
+      <Header st={st} rows={rows} current={s ? s.title : undefined} onChangeApp={() => setDialog('self')} />
       <main>
         <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab} onNew={setDialog}
           onShell={(cwd) => openQuietly({ kind: 'shell', cwd })} onGroups={saveGroups} />

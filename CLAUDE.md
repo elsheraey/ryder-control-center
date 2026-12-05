@@ -24,6 +24,15 @@ change.
 - `statusline.js`: Claude Code status line command. Saves each session's usage data to
   `~/.cache/ryder-control-center/status/` and prints a one-line summary in the terminal.
 - `ptybridge.py`: runs one program in a pseudo-terminal for a built-in terminal.
+- `notify.js`: Windows notifications. Claude Code runs it as a hook when Claude finishes a
+  reply (Stop) or needs you (Notification); it shows a Windows notification through
+  `windows/toast.ps1`. It does not use the server, so it works with the app closed.
+  `node notify.js install` adds the hooks to `~/.claude/settings.json` and sets up the
+  Windows side (copies of the scripts in `%LOCALAPPDATA%\RyderControlCenter`, the name and
+  icon notifications show under, and the `ryder-cc:` link that a clicked notification opens,
+  handled by `windows/focus.ps1`). After changing either PowerShell script, run the install
+  again. It stays quiet when the window in front already shows that session, which it
+  tells from the window title, so keep the session title in `document.title`.
 - `app.sh`: desktop app launcher. Starts the server and the build watcher, then opens the
   page in a Chrome or Edge app window. `app.sh install` adds Start Menu and Desktop
   shortcuts, `app.sh stop` stops everything.

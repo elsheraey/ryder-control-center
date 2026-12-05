@@ -48,11 +48,13 @@ function PlanUsage({ st }: { st: State }) {
   );
 }
 
-export function Header({ st, rows, onChangeApp }: { st: State; rows: Session[]; onChangeApp: () => void }) {
+// `current` is the title of the session on screen. It goes in the window title, which is how
+// notify.js knows not to notify about a session you are already looking at.
+export function Header({ st, rows, current, onChangeApp }: { st: State; rows: Session[]; current?: string; onChangeApp: () => void }) {
   const live = rows.filter((s) => isLive(st, s));
   const need = live.filter((s) => statusOf(st, s)[1] === 'wait').length;
   const busy = live.filter((s) => statusOf(st, s)[1] === 'busy').length;
-  useEffect(() => { document.title = (need ? `(${need}) ` : '') + APP_NAME; }, [need]);
+  useEffect(() => { document.title = (need ? `(${need}) ` : '') + (current ? current + ' · ' : '') + APP_NAME; }, [need, current]);
   return (
     <header>
       <div className="brand">
