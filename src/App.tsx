@@ -31,6 +31,7 @@ export function App() {
   const [openTabs, setOpenTabs] = useState<string[] | null>(loadTabs);
   const closedWhileRunning = useRef(new Set(loadClosed())); // running sessions whose tab was closed on purpose
   const started = useRef(false);
+  const missingSince = useRef(new Map<string, number>()); // tabs whose session the server does not list, and since when
   const setTabs = (ids: string[]) => { setOpenTabs(ids); saveTabs(ids); };
   const localGroups = useRef<{ groups: Group[]; until: number } | null>(null);
 
@@ -88,9 +89,16 @@ export function App() {
     const closed = closedWhileRunning.current;
     for (const id of [...closed]) if (!running.includes(id)) closed.delete(id); // it stopped: forget the dismissal
     saveClosed([...closed]);
+    // A tab whose session stays unlisted has nothing behind it (a session closed before it said
+    // anything, or a conversation that was deleted). Give it a moment, since a session that was
+    // just started or just tabbed can take a few seconds to be listed, then drop the tab.
+    const missing = missingSince.current, now = Date.now();
+    for (const id of [...missing.keys()]) if (listed.has(id) || !before.includes(id)) missing.delete(id);
+    for (const id of before) if (!listed.has(id) && !missing.has(id)) missing.set(id, now);
+    const gone = (id: string) => !listed.has(id) && (id.startsWith('term:') || now - (missing.get(id) || now) > 15000);
     const next = [
-      ...before.filter((id) => !id.startsWith('term:') || listed.has(id)), // a closed shell loses its tab
-      ...running.filter((id) => !before.includes(id) && !closed.has(id)),  // a session that starts gets a tab
+      ...before.filter((id) => !gone(id)),
+      ...running.filter((id) => !before.includes(id) && !closed.has(id)), // a session that starts gets a tab
     ];
     if (openTabs === null || !sameIds(next, openTabs) || next.length !== openTabs.length) setTabs(next);
   }, [st, rows, openTabs]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -176,6 +184,8 @@ export function App() {
     keepTab(id);
   }
   const openQuietly = (spec: LaunchSpec, external?: boolean) => { open(spec, external).catch((e) => toast(message(e))); };
+  // One click: a new Claude session in `cwd`, in a terminal tab in this app.
+  const newSession = (cwd: string) => openQuietly({ kind: 'claude', cwd });
 
   async function closeTerm(t: Term) {
     const ask = t.sessionId ? 'Close this terminal? The session stops, and its conversation can be resumed later.' : 'Close this shell?';
@@ -206,12 +216,12 @@ export function App() {
   return (
     <>
       <main>
-        <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab} onNew={setDialog}
-          onShell={(cwd) => openQuietly({ kind: 'shell', cwd })} onGroups={saveGroups}
+        <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab}
+          onNew={newSession} onNewWithOptions={() => setDialog('term')} onGroups={saveGroups}
           footer={<SidebarFooter st={st} rows={rows} onChangeApp={() => setDialog('self')} />} />
         <section>
           <SessionTabs st={view} rows={rows} tabs={openTabs} sel={sel} onSelect={select} onClose={closeTab}
-            onKeep={keepTab} onNew={() => setDialog('term')}
+            onKeep={keepTab} onNew={() => newSession((s && s.cwd) || folders[0] || st.home)}
             onPlace={(id, beforeId) => { closedWhileRunning.current.delete(id); setTabs(placeTab(openTabs, id, beforeId)); }} />
           {!s || !activeTab ? <div className="pane"><div className="empty">Pick a session on the left, or open a tab.</div></div> : (
             <>

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { DragEvent, ReactNode } from 'react';
-import type { DialogMode, Group, Session, State } from '../types';
+import type { Group, Session, State } from '../types';
 import { ago, base, tilde, tok } from '../format';
 import { canGroup, isBg, sortSessions, statusOf, termOf } from '../sessions';
 import { addGroup, deleteGroup, groupOf, moveToGroup, renameGroup, toggleGroup } from '../groups';
@@ -53,11 +53,12 @@ function Row({ st, s, selected, dragging, onSelect, onKeep, onMenu, onDrag }: {
 
 // The left bar: every session that is not open as a tab. `st.groups` holds only the person's
 // own groups here (the app passes a view without the hidden one).
-export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onNew, onShell, onGroups }: {
+export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onNew, onNewWithOptions, onGroups }: {
   st: State; rows: Session[]; sel: string | null; tabs: string[];
   footer?: ReactNode; // stays at the bottom of the bar while the list scrolls
   onSelect: (id: string) => void; onKeep: (id: string) => void;
-  onNew: (mode: DialogMode) => void; onShell: (cwd: string) => void;
+  onNew: (cwd: string) => void; // start a session right away, as a tab
+  onNewWithOptions: () => void;  // ask for folder, name and where to run first
   onGroups: (groups: Group[]) => void;
 }) {
   const [menu, setMenu] = useState<MenuState>(null);
@@ -131,9 +132,9 @@ export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onN
     <aside>
       <div className="alist">
       <div className="top">
-        <button className="new" onClick={() => onNew('term')}>+ New session</button>
-        <button className="btn" title="Start a session that works on its own in the background" onClick={() => onNew('bg')}>Background</button>
-        <button className="btn" title={'Open a plain shell in ' + tilde(here, st.home)} onClick={() => onShell(here)}>Shell</button>
+        <button className="new" title={'Start a session right away in ' + tilde(here, st.home)} onClick={() => onNew(here)}>+ New session</button>
+        <button className="btn" title="Choose the folder, a name, or run it in Windows Terminal or in the background" aria-label="New session with options"
+          onClick={onNewWithOptions}>▾</button>
       </div>
 
       {groups.map((g) => {

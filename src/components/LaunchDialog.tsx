@@ -7,8 +7,7 @@ import { toast } from '../toast';
 let lastFolder = '';
 
 const TEXT: Record<DialogMode, [string, string]> = {
-  term: ['New session', 'Claude opens in a terminal, in the folder you pick.'],
-  bg: ['New background session', 'Claude starts working right away. Open it whenever you want to step in.'],
+  term: ['New session', 'Pick the folder and where it runs. The + buttons skip this and start one right away in the current folder.'],
   self: ['Change this app', "Describe what to add, move or change. Claude opens in the app's own folder, and this page reloads as its files change."],
 };
 
@@ -18,12 +17,18 @@ export function LaunchDialog({ mode, folders, defaultFolder, windowsTerminal, on
   onStarted: () => void;
   onClose: () => void;
 }) {
-  const bg = mode === 'bg', self = mode === 'self';
+  const self = mode === 'self';
   const ref = useRef<HTMLDialogElement>(null);
   const [cwd, setCwd] = useState(lastFolder || defaultFolder);
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [where, setWhere] = useState(() => { try { return localStorage.getItem('where') || 'wt'; } catch { return 'wt'; } });
+  // 'here' is a tab in this app, 'wt' is Windows Terminal, 'bg' is a background session that works from a prompt.
+  const [where, setWhere] = useState(() => {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem('where'); } catch { /* use the default */ }
+    return saved === 'wt' && windowsTerminal ? 'wt' : 'here';
+  });
+  const bg = !self && where === 'bg';
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => { ref.current?.showModal(); }, []);
@@ -58,22 +63,19 @@ export function LaunchDialog({ mode, folders, defaultFolder, windowsTerminal, on
             <input id="f-cwd" list="dirs" autoComplete="off" required value={cwd} onChange={(ev) => setCwd(ev.target.value)} />
             <datalist id="dirs">{folders.map((d) => <option value={d} key={d} />)}</datalist>
             <label htmlFor="f-name">Name (optional)</label>
-            <input id="f-name" autoComplete="off" value={name} autoFocus={!bg} onChange={(ev) => setName(ev.target.value)} />
+            <input id="f-name" autoComplete="off" value={name} autoFocus onChange={(ev) => setName(ev.target.value)} />
           </>
         )}
-        {!bg && windowsTerminal && (
-          <>
-            <label htmlFor="f-where">Open in</label>
-            <select id="f-where" value={where} onChange={(ev) => setWhere(ev.target.value)}>
-              <option value="wt">Windows Terminal (fastest on large output)</option>
-              <option value="here">This app</option>
-            </select>
-          </>
-        )}
+        <label htmlFor="f-where">Open in</label>
+        <select id="f-where" value={where} onChange={(ev) => setWhere(ev.target.value)}>
+          <option value="here">A tab in this app</option>
+          {windowsTerminal && <option value="wt">Windows Terminal (fastest on large output)</option>}
+          {!self && <option value="bg">Background (works on its own from a prompt)</option>}
+        </select>
         {(bg || self) && (
           <>
             <label htmlFor="f-prompt">Prompt</label>
-            <textarea id="f-prompt" required autoFocus value={prompt} onChange={(ev) => setPrompt(ev.target.value)} />
+            <textarea id="f-prompt" required autoFocus={self} value={prompt} onChange={(ev) => setPrompt(ev.target.value)} />
           </>
         )}
         <div className="err">{error}</div>
