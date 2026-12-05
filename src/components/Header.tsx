@@ -55,7 +55,17 @@ export function Header({ st, rows, onChangeApp }: { st: State; rows: Session[]; 
   useEffect(() => { document.title = (need ? `(${need}) ` : '') + APP_NAME; }, [need]);
   return (
     <header>
-      <div className="brand"><span>◆</span> {APP_NAME}</div>
+      <div className="brand">
+        {/* a plain paw print, drawn here so it can take the theme's yellow */}
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+          <ellipse cx="12" cy="16.2" rx="5.4" ry="4.3" />
+          <ellipse cx="4.9" cy="10.6" rx="2.1" ry="2.7" />
+          <ellipse cx="9.2" cy="6" rx="2.1" ry="2.8" />
+          <ellipse cx="14.8" cy="6" rx="2.1" ry="2.8" />
+          <ellipse cx="19.1" cy="10.6" rx="2.1" ry="2.7" />
+        </svg>
+        {APP_NAME}
+      </div>
       <div className="counts">{`${live.length} open · ${busy} working` + (need ? ` · ${need} need you` : '')}</div>
       <button className="btn" title="Describe a change and Claude edits this app" onClick={onChangeApp}>Change this app</button>
       <PlanUsage st={st} />

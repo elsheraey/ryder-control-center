@@ -76,6 +76,9 @@ def main():
                 print(f'  skipped  {name!r} (already copied)')
                 continue
             wanted = [sid for sid in g.get('sessionIds') or [] if isinstance(sid, str)]
+            if not wanted:
+                print(f'  skipped  {name!r} (empty)')
+                continue
             ids = [sid for sid in wanted if sid not in archived and sid not in taken]
             taken.update(ids)
             known.add(g.get('id'))
