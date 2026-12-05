@@ -8,8 +8,8 @@
      white makes letters glow and is tiring over long sessions. */
   --bg: #0f1626; --panel: #151d31; --raised: #1e2942; --line: #2a3654;
   --text: #d3dbee; --muted: #9aa7c4; --faint: #6f7da0;
-  --accent: #2f6ac4; --accent-ink: #8db9ff; --stripe: #f7c92f;
-  --ok: #45c46a; --warn: #f7c92f; --bad: #ff6b6b; --info: #4db5ff;
+  --accent: #2f6ac4; --accent-ink: #8db9ff; --stripe: #cfae5c;
+  --ok: #45c46a; --warn: #dcb65a; --bad: #ff6b6b; --info: #4db5ff;
   --brand: #0a2352; --brand-deep: #061738; --term: #0d1422;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
 }

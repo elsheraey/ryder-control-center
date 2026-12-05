@@ -29,7 +29,7 @@ export function attachTerminal(host: HTMLElement, id: string, onLost: () => void
   const term = new Terminal({
     fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'), fontSize: 13, lineHeight: 1.15,
     cursorBlink: true, scrollback: 20000, allowProposedApi: true,
-    theme: { background: '#0d1422', foreground: '#cdd6ea', cursor: '#f7c92f', selectionBackground: '#2d4270' }, // matches --term in styles.css
+    theme: { background: '#0d1422', foreground: '#cdd6ea', cursor: '#d6b560', selectionBackground: '#2d4270' }, // matches --term in styles.css
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
