@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
-import type { DragEvent } from 'react';
+import type { DragEvent, ReactNode } from 'react';
 import type { DialogMode, Group, Session, State } from '../types';
 import { ago, base, tilde, tok } from '../format';
 import { canGroup, isBg, sortSessions, statusOf, termOf } from '../sessions';
 import { addGroup, deleteGroup, groupOf, moveToGroup, renameGroup, toggleGroup } from '../groups';
-import { Bar } from './Header';
+import { Bar } from './Usage';
 import { Menu } from './Menu';
 import type { MenuItem } from './Menu';
 import { NameDialog } from './NameDialog';
@@ -53,8 +53,9 @@ function Row({ st, s, selected, dragging, onSelect, onKeep, onMenu, onDrag }: {
 
 // The left bar: every session that is not open as a tab. `st.groups` holds only the person's
 // own groups here (the app passes a view without the hidden one).
-export function SessionList({ st, rows, sel, tabs, onSelect, onKeep, onNew, onShell, onGroups }: {
+export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onNew, onShell, onGroups }: {
   st: State; rows: Session[]; sel: string | null; tabs: string[];
+  footer?: ReactNode; // stays at the bottom of the bar while the list scrolls
   onSelect: (id: string) => void; onKeep: (id: string) => void;
   onNew: (mode: DialogMode) => void; onShell: (cwd: string) => void;
   onGroups: (groups: Group[]) => void;
@@ -128,6 +129,7 @@ export function SessionList({ st, rows, sel, tabs, onSelect, onKeep, onNew, onSh
 
   return (
     <aside>
+      <div className="alist">
       <div className="top">
         <button className="new" onClick={() => onNew('term')}>+ New session</button>
         <button className="btn" title="Start a session that works on its own in the background" onClick={() => onNew('bg')}>Background</button>
@@ -170,6 +172,9 @@ export function SessionList({ st, rows, sel, tabs, onSelect, onKeep, onNew, onSh
         </div>
         {others.length ? others.map(row) : <div className="hint pad">Nothing else here. Everything recent is open as a tab.</div>}
       </div>
+
+      </div>
+      {footer}
 
       {menu && items.length > 0 && <Menu anchor={menu.rect} items={items} onClose={closeMenu} />}
       {naming && (

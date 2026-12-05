@@ -12,7 +12,7 @@ change.
   page from `dist/`.
 - `src/`: the page, in React and TypeScript.
   - `App.tsx`: state, polling, selection, and the actions (open, stop, save groups).
-  - `components/`: `Header` (name, counts, plan usage), `SessionList` (rows and groups),
+  - `components/`: `Usage` (plan usage and the panel at the bottom of the left bar), `SessionList` (rows and groups),
     `SessionTabs` (the open tabs), `SessionHead` (title, cards, pane tabs), `Panes` (terminal, conversation, background output),
     `FilesPane`, `LaunchDialog`, `NameDialog`, `Menu`, `Pups`.
   - `sessions.ts`, `groups.ts`, `tabs.ts`, `format.ts`: pure helpers. `types.ts`: what the server returns.

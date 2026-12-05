@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import type { Limit, Session, State } from '../types';
 import { ago, level, until } from '../format';
 import { isLive, statusOf } from '../sessions';
@@ -48,29 +47,19 @@ function PlanUsage({ st }: { st: State }) {
   );
 }
 
-// `current` is the title of the session on screen. It goes in the window title, which is how
-// notify.js knows not to notify about a session you are already looking at.
-export function Header({ st, rows, current, onChangeApp }: { st: State; rows: Session[]; current?: string; onChangeApp: () => void }) {
+// The panel at the bottom of the left bar: plan usage, a count of what is open, and the
+// button for changing the app itself. (This used to be a header band across the top.)
+export function SidebarFooter({ st, rows, onChangeApp }: { st: State; rows: Session[]; onChangeApp: () => void }) {
   const live = rows.filter((s) => isLive(st, s));
   const need = live.filter((s) => statusOf(st, s)[1] === 'wait').length;
   const busy = live.filter((s) => statusOf(st, s)[1] === 'busy').length;
-  useEffect(() => { document.title = (need ? `(${need}) ` : '') + (current ? current + ' · ' : '') + APP_NAME; }, [need, current]);
   return (
-    <header>
-      <div className="brand">
-        {/* a plain paw print, drawn here so it can take the theme's yellow */}
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-          <ellipse cx="12" cy="16.2" rx="5.4" ry="4.3" />
-          <ellipse cx="4.9" cy="10.6" rx="2.1" ry="2.7" />
-          <ellipse cx="9.2" cy="6" rx="2.1" ry="2.8" />
-          <ellipse cx="14.8" cy="6" rx="2.1" ry="2.8" />
-          <ellipse cx="19.1" cy="10.6" rx="2.1" ry="2.7" />
-        </svg>
-        {APP_NAME}
-      </div>
-      <div className="counts">{`${live.length} open · ${busy} working` + (need ? ` · ${need} need you` : '')}</div>
-      <button className="btn" title="Describe a change and Claude edits this app" onClick={onChangeApp}>Change this app</button>
+    <div className="ufoot">
       <PlanUsage st={st} />
-    </header>
+      <div className="urow">
+        <span className="counts">{`${live.length} open · ${busy} working` + (need ? ` · ${need} need you` : '')}</span>
+        <button className="btn" title="Describe a change and Claude edits this app" onClick={onChangeApp}>Change this app</button>
+      </div>
+    </div>
   );
 }

@@ -3,7 +3,7 @@ import { agoLong, modelName, tilde, tok } from '../format';
 import { bgId, command, isBg, statusOf, termOf } from '../sessions';
 import { groupOf } from '../groups';
 import { copy } from '../toast';
-import { Bar } from './Header';
+import { Bar } from './Usage';
 
 export const TAB_LABELS: Record<Tab, string> = { term: 'Terminal', chat: 'Conversation', files: 'Files', logs: 'Background output' };
 

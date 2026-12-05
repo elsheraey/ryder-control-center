@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DialogMode, Group, LaunchSpec, Session, State, Tab, Term } from './types';
 import { api, message } from './api';
-import { allSessions, bgId, isLive, termOf } from './sessions';
+import { allSessions, bgId, isLive, statusOf, termOf } from './sessions';
 import { pruneTerminals } from './terminal';
 import { Toast, toast } from './toast';
-import { Header } from './components/Header';
+import { APP_NAME, SidebarFooter } from './components/Usage';
 import { SessionList } from './components/SessionList';
 import { SessionHead, tabsFor } from './components/SessionHead';
 import { SessionTabs } from './components/SessionTabs';
@@ -128,6 +128,14 @@ export function App() {
     if (sel && activeTab) history.replaceState(null, '', '#' + [sel, activeTab].join('/'));
   }, [sel, activeTab]);
 
+  // The window title carries the session on screen. notify.js reads it to stay quiet about a
+  // session you are already looking at, so keep the session title in it.
+  const needYou = st ? rows.filter((r) => isLive(st, r) && statusOf(st, r)[1] === 'wait').length : 0;
+  const currentTitle = s ? s.title : '';
+  useEffect(() => {
+    document.title = (needYou ? `(${needYou}) ` : '') + (currentTitle ? currentTitle + ' · ' : '') + APP_NAME;
+  }, [needYou, currentTitle]);
+
   function select(id: string) {
     if (id === sel || !st) return;
     setSel(id);
@@ -197,10 +205,10 @@ export function App() {
   const folders = [...new Set(rows.map((r) => r.cwd).filter((d): d is string => !!d))];
   return (
     <>
-      <Header st={st} rows={rows} current={s ? s.title : undefined} onChangeApp={() => setDialog('self')} />
       <main>
         <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab} onNew={setDialog}
-          onShell={(cwd) => openQuietly({ kind: 'shell', cwd })} onGroups={saveGroups} />
+          onShell={(cwd) => openQuietly({ kind: 'shell', cwd })} onGroups={saveGroups}
+          footer={<SidebarFooter st={st} rows={rows} onChangeApp={() => setDialog('self')} />} />
         <section>
           <SessionTabs st={view} rows={rows} tabs={openTabs} sel={sel} onSelect={select} onClose={closeTab}
             onKeep={keepTab} onNew={() => setDialog('term')}
