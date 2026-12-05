@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DialogMode, Group, LaunchSpec, Session, State, Tab, Term } from './types';
 import { api, message } from './api';
-import { allSessions, bgId, termOf } from './sessions';
+import { allSessions, bgId, isLive, termOf } from './sessions';
 import { pruneTerminals } from './terminal';
 import { Toast, toast } from './toast';
 import { Header } from './components/Header';
@@ -147,7 +147,7 @@ export function App() {
           )}
         </section>
       </main>
-      <Pups />
+      <Pups ids={rows.filter((r) => isLive(st, r)).map((r) => r.sessionId)} />
       {dialog && (
         <LaunchDialog mode={dialog} folders={folders} defaultFolder={(s && s.cwd) || folders[0] || ''}
           windowsTerminal={st.windowsTerminal} onOpen={open} onStarted={refresh} onClose={() => setDialog(null)} />
