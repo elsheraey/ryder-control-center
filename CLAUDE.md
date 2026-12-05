@@ -64,6 +64,10 @@ snapshots and logs in `~/.cache/ryder-control-center/`.
 - Data comes from `claude agents --json --all`, the status line snapshots, and transcripts
   under `~/.claude/projects`. The transcript and `~/.claude/sessions` formats are internal
   to Claude Code and can change, so missing or odd data must not break the page.
+- The session list has two zones. "Active" lists every session that is running, whichever
+  group it is in (with the group shown as a chip). "Not active" lists groups, showing only
+  their sessions that are not running, then recent ungrouped sessions. A session appears
+  once: it moves to Active when it starts and back to its group when it stops.
 - Session groups follow the VS Code extension's model: a group has a name, a collapsed
   flag and a list of session ids, and a session is in at most one group. The page sends the
   whole list to `POST /api/groups`; `cleanGroups` in `server.js` enforces the rules.
