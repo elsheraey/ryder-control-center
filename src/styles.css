@@ -201,11 +201,11 @@ textarea { min-height: 110px; resize: vertical; }
 .crash { padding: 40px; overflow: auto; }
 .crash pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; white-space: pre-wrap; color: var(--bad); }
 
-/* cats: decoration only, they wander along a strip at the bottom */
-#cats { position: relative; height: 24px; border-top: 1px solid var(--line); overflow: hidden; pointer-events: none; user-select: none; }
-.cat { position: absolute; left: 0; bottom: 0; font-size: 16px; line-height: 22px; transition: transform 0s linear; }
-.cat i { display: inline-block; font-style: normal; }
-.cat.walk i { animation: trot .35s ease-in-out infinite; }
+/* pups: decoration only, they wander along a strip at the bottom */
+#pups { position: relative; height: 24px; border-top: 1px solid var(--line); overflow: hidden; pointer-events: none; user-select: none; }
+.pup { position: absolute; left: 0; bottom: 0; font-size: 16px; line-height: 22px; transition: transform 0s linear; }
+.pup i { display: inline-block; font-style: normal; }
+.pup.walk i { animation: trot .35s ease-in-out infinite; }
 @keyframes trot { 50% { translate: 0 -2px; } }
 
 @media (max-width: 860px) {

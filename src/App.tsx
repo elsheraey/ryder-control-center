@@ -10,7 +10,7 @@ import { SessionHead, tabsFor } from './components/SessionHead';
 import { ChatPane, LogsPane, TerminalPane } from './components/Panes';
 import { FilesPane } from './components/FilesPane';
 import { LaunchDialog } from './components/LaunchDialog';
-import { Cats } from './components/Cats';
+import { Pups } from './components/Pups';
 
 // Deep link: #<session id>/<tab>[/<file path>]
 const [hashSel, hashTab, ...hashFile] = decodeURIComponent(location.hash.slice(1)).split('/');
@@ -147,7 +147,7 @@ export function App() {
           )}
         </section>
       </main>
-      <Cats />
+      <Pups />
       {dialog && (
         <LaunchDialog mode={dialog} folders={folders} defaultFolder={(s && s.cwd) || folders[0] || ''}
           windowsTerminal={st.windowsTerminal} onOpen={open} onStarted={refresh} onClose={() => setDialog(null)} />
