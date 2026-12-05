@@ -65,9 +65,14 @@ export function attachTerminal(host: HTMLElement, id: string, onLost: () => void
   term.onResize(size);
   term.attachCustomKeyEventHandler((ev) => {
     const down = ev.type === 'keydown', ctrl = ev.ctrlKey || ev.metaKey;
+    // Recognise a letter by its physical key, its character or its key number. Programs that
+    // type for you (dictation tools such as Wispr Flow) send Ctrl+V with no physical key code;
+    // matching on `code` alone let that through to the program as a raw Ctrl+V, and Claude
+    // then read the clipboard itself, too late, after the tool had put the old contents back.
+    const letter = (c: string) => ev.code === 'Key' + c || ev.key.toUpperCase() === c || ev.keyCode === c.charCodeAt(0);
     if (ev.key === 'Enter' && ev.shiftKey) { if (down) send('i\x1b\r'); return false; } // new line in Claude
-    if (ctrl && ev.code === 'KeyV') return false;                                        // let the browser paste
-    if (ctrl && ev.code === 'KeyC' && (ev.shiftKey || term.hasSelection())) {            // copy instead of interrupt
+    if (ctrl && letter('V')) return false;                                               // let the browser paste
+    if (ctrl && letter('C') && (ev.shiftKey || term.hasSelection())) {                   // copy instead of interrupt
       if (down) { copy(term.getSelection()); term.clearSelection(); }
       ev.preventDefault();
       return false;
