@@ -242,8 +242,17 @@ function cleanGroups(input) {
   return out;
 }
 
-let groups = [];
-try { groups = cleanGroups(JSON.parse(fs.readFileSync(GROUPS_FILE, 'utf8')).groups); } catch { /* none saved yet */ }
+let groups = [], groupsMtime = 0;
+// Read the file again whenever something else changed it (an import, or an edit by hand).
+function loadGroups() {
+  try {
+    const { mtimeMs } = fs.statSync(GROUPS_FILE);
+    if (mtimeMs === groupsMtime) return;
+    groups = cleanGroups(JSON.parse(fs.readFileSync(GROUPS_FILE, 'utf8')).groups);
+    groupsMtime = mtimeMs;
+  } catch { /* none saved yet, or caught mid-write: keep what we have */ }
+}
+loadGroups();
 
 async function saveGroups(input) {
   groups = cleanGroups(input);
@@ -251,6 +260,7 @@ async function saveGroups(input) {
   const tmp = GROUPS_FILE + '.' + process.pid + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify({ groups }, null, 2) + '\n');
   await fsp.rename(tmp, GROUPS_FILE);
+  groupsMtime = fs.statSync(GROUPS_FILE).mtimeMs;
   return groups;
 }
 
@@ -598,6 +608,7 @@ async function handle(req, res) {
   if (req.method === 'GET') {
     switch (url.pathname) {
       case '/api/state':
+        loadGroups();
         return send(res, 200, { ...(await buildState()), groups, terms: termList(), windowsTerminal: !!WT });
       case '/api/build':
         return send(res, 200, { build: await buildStamp() });

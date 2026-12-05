@@ -30,6 +30,9 @@ change.
   `--default-background-color=00000000`, then wrap the PNG in an ICO header) and run
   `./app.sh install` again.
 - `bench.sh`: terminal throughput test, run inside the terminal being measured.
+- `import-vscode-groups.py`: one-time, one-way copy of session groups from the Claude Code
+  VS Code extension (read from VS Code's `state.vscdb`). Safe to run again; it skips groups
+  it already copied.
 
 Data outside this folder: groups in `~/.config/ryder-control-center/groups.json`, usage
 snapshots and logs in `~/.cache/ryder-control-center/`.
@@ -62,6 +65,9 @@ snapshots and logs in `~/.cache/ryder-control-center/`.
 - Session groups follow the VS Code extension's model: a group has a name, a collapsed
   flag and a list of session ids, and a session is in at most one group. The page sends the
   whole list to `POST /api/groups`; `cleanGroups` in `server.js` enforces the rules.
+  Sessions move between groups by drag and drop or the ⋯ menu; a group is renamed by
+  double-clicking its name or from its ⋯ menu. The server re-reads `groups.json` when
+  something else changes it, so the file can be edited by hand or by a script.
 
 ## Security rules that must keep holding
 
