@@ -1,11 +1,12 @@
-/* Colors inspired by Paw Patrol, where the name Ryder comes from: rescue red, a deep
-   blue, and badge yellow, on a navy night sky (or a daytime sky in light mode).
-   --accent is for fills, --accent-ink for small red text, --stripe for yellow trim. */
+/* Colors inspired by Paw Patrol, where the name Ryder comes from: a deep blue and badge
+   yellow on a navy night sky (or a daytime sky in light mode). Red is kept for danger only,
+   since a saturated red button is tiring to look at all day.
+   --accent is for fills (a calm blue), --accent-ink for small accent text, --stripe for yellow trim. */
 :root {
   color-scheme: dark;
   --bg: #050a17; --panel: #0a1226; --raised: #131e3b; --line: #1c2b50;
   --text: #e9eeff; --muted: #8fa0c6; --faint: #5d709b;
-  --accent: #dc232b; --accent-ink: #ff7a7f; --stripe: #f7c92f;
+  --accent: #2f6ac4; --accent-ink: #8db9ff; --stripe: #f7c92f;
   --ok: #45c46a; --warn: #f7c92f; --bad: #ff6b6b; --info: #4db5ff;
   --brand: #0a2352; --brand-deep: #061738; --term: #03070f;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
@@ -15,7 +16,7 @@
     color-scheme: light;
     --bg: #f2f7ff; --panel: #ffffff; --raised: #e4eefe; --line: #c9d8f0;
     --text: #10203f; --muted: #4f6289; --faint: #8697ba;
-    --accent: #d81f27; --accent-ink: #c81d25; --stripe: #f5b800;
+    --accent: #2563c9; --accent-ink: #1f58b8; --stripe: #f5b800;
     --ok: #1b9a4b; --warn: #b98500; --bad: #c2203a; --info: #0b6fd6;
     --brand: #0d5fc9; --brand-deep: #0a4ea8;
   }

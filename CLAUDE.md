@@ -18,7 +18,7 @@ change.
   - `sessions.ts`, `groups.ts`, `tabs.ts`, `format.ts`: pure helpers. `types.ts`: what the server returns.
   - `terminal.ts`: the xterm.js terminals, kept outside React on purpose.
   - `styles.css`: all the styling, plain CSS with variables at the top. The palette is
-    inspired by Paw Patrol (red, blue, yellow on navy). Colors only: no logos, characters
+    inspired by Paw Patrol (blue and yellow on navy, with red kept for danger only). Colors only: no logos, characters
     or artwork from the show.
 - `index.html`: the page shell. Holds the reload watcher, a plain script outside the bundle.
 - `statusline.js`: Claude Code status line command. Saves each session's usage data to
