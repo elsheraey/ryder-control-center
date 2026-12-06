@@ -29,6 +29,9 @@ const CONFIG_DIR = path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.co
 const GROUPS_FILE = path.join(CONFIG_DIR, 'groups.json');
 const UI_FILE = path.join(CONFIG_DIR, 'ui.json');
 const DIST = path.join(__dirname, 'dist');
+// Per-model limits are looked up by running Claude here for a moment (see modelLimits below).
+// The page never lists sessions in this folder.
+const PROBE_DIR = path.join(CACHE_DIR, 'usage-probe');
 const STATUSLINE = path.join(__dirname, 'statusline.js');
 const PORT = Number(process.env.PORT) || 4517;
 const TOKEN = crypto.randomBytes(16).toString('hex');
@@ -218,7 +221,52 @@ function planUsage(snaps) {
     const w = newest.rate_limits[k];
     if (w && !(w.resets_at && w.resets_at < now)) out[k] = w;
   }
+  // Per-model weekly limits, in the same shape as the others (used_percentage, resets_at).
+  if (modelLimits && Date.now() - modelLimits.updatedAt < 60 * 60 * 1000) {
+    const models = modelLimits.list.filter((m) => !(m.resets_at && m.resets_at < now))
+      .map((m) => ({ name: m.display_name, used_percentage: m.utilization, resets_at: m.resets_at }));
+    if (models.length) out.models = models;
+  }
   return out;
+}
+
+// Per-model weekly limits, such as the Fable limit. They are not in the status line data, so
+// they come from Claude Code's own `get_usage` control request, asked every few minutes in
+// the background. Asking sends no prompt and uses none of the limits. The answer is kept in
+// memory; state requests never wait for it.
+let modelLimits = null; // { updatedAt, list: [{ display_name, utilization, resets_at }] }
+let modelLimitsRunning = false;
+function refreshModelLimits() {
+  if (modelLimitsRunning) return;
+  modelLimitsRunning = true;
+  fs.mkdirSync(PROBE_DIR, { recursive: true });
+  const child = spawn(CLAUDE_PATH, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
+    { cwd: PROBE_DIR, env: ENV, stdio: ['pipe', 'pipe', 'ignore'] });
+  let buf = '', finished = false;
+  const finish = () => { if (finished) return; finished = true; modelLimitsRunning = false; clearTimeout(timer); child.kill(); };
+  const timer = setTimeout(finish, 30 * 1000);
+  child.on('error', finish);
+  child.on('exit', finish);
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.type !== 'control_response' || !msg.response || msg.response.request_id !== 'usage') continue;
+      const rl = msg.response.response && msg.response.response.rate_limits;
+      if (rl && Array.isArray(rl.model_scoped)) {
+        modelLimits = {
+          updatedAt: Date.now(),
+          list: rl.model_scoped.filter((m) => m && typeof m.display_name === 'string' && typeof m.utilization === 'number')
+            .map((m) => ({ display_name: m.display_name.slice(0, 30), utilization: m.utilization, resets_at: Date.parse(m.resets_at) / 1000 || null })),
+        };
+      }
+      finish();
+    }
+  });
+  child.stdin.end(JSON.stringify({ type: 'control_request', request_id: 'usage', request: { subtype: 'get_usage' } }) + '\n');
 }
 
 let allowedRoots = new Set();
@@ -759,6 +807,9 @@ if (command === 'module') {
     const st = await fsp.stat(file).catch(() => null);
     if (st && Date.now() - st.mtimeMs > 7 * 864e5) fsp.unlink(file).catch(() => {});
   }), () => {});
+  // Per-model limits: once now, then every three minutes.
+  refreshModelLimits();
+  setInterval(refreshModelLimits, 3 * 60 * 1000).unref();
   server.listen(PORT, '127.0.0.1', () => {
     const address = `http://localhost:${PORT}`;
     console.log(`${NAME} is running at ${address}`);

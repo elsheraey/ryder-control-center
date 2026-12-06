@@ -22,12 +22,13 @@ function Meter({ label, limit, extra }: { label: string; limit?: Limit; extra?: 
 
 function PlanUsage({ st }: { st: State }) {
   const u = st.usage;
-  if (u && (u.five_hour || u.seven_day || u.spend_limit)) {
+  if (u && (u.five_hour || u.seven_day || u.spend_limit || u.models)) {
     const spend = u.spend_limit;
     return (
       <div className="usage" title={'Plan usage as of ' + ago(u.updatedAt) + (ago(u.updatedAt) === 'now' ? '' : ' ago')}>
         <Meter label="5-hour limit" limit={u.five_hour} />
         <Meter label="Weekly limit" limit={u.seven_day} />
+        {(u.models || []).map((m) => <Meter key={m.name} label={m.name + ' limit'} limit={m} />)}
         <Meter label="Spend limit" limit={spend}
           extra={!!spend && spend.limit_usd != null && `$${Math.round(spend.used_usd || 0)} of $${spend.limit_usd}`} />
       </div>

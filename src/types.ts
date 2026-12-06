@@ -37,7 +37,8 @@ export interface Term {
 }
 
 export interface Limit { used_percentage: number; resets_at?: number; used_usd?: number; limit_usd?: number }
-export interface Usage { updatedAt: number; five_hour?: Limit; seven_day?: Limit; spend_limit?: Limit }
+export interface ModelLimit extends Limit { name: string } // a per-model weekly limit, such as Fable
+export interface Usage { updatedAt: number; five_hour?: Limit; seven_day?: Limit; spend_limit?: Limit; models?: ModelLimit[] }
 
 export interface Group { id: string; name: string; collapsed: boolean; sessionIds: string[] }
 
