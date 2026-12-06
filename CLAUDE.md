@@ -31,6 +31,10 @@ carries one.
 - `index.html`: the page shell. Holds the reload watcher, a plain script outside the bundle.
 - `statusline.js`: Claude Code status line command. Saves each session's usage data to
   `~/.cache/ryder-control-center/status/` and prints a one-line summary in the terminal.
+  Per-model weekly limits (the Fable limit) are not in the status line data, so it asks
+  Claude Code's `get_usage` control request in the background every few minutes and
+  caches the answer in `model-limits.json`. That lookup runs in
+  `~/.cache/ryder-control-center/usage-probe`, which the page never lists as a session.
 - `ptybridge.py`: runs one program in a pseudo-terminal for a built-in terminal.
 - `notify.js`: Windows notifications. Claude Code runs it as a hook when Claude finishes a
   reply (Stop) or needs you (Notification); it shows a Windows notification through

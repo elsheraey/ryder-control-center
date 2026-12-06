@@ -1,10 +1,15 @@
 import type { Session, State, Term } from './types';
 import { tilde } from './format';
 
+// statusline.js looks up per-model limits by briefly running Claude in this folder. That
+// is not a session anyone works in, so it is never listed.
+const PROBE_DIR = '/.cache/ryder-control-center/usage-probe';
+const isProbe = (st: State, s: { cwd: string | null }) => s.cwd === st.home + PROBE_DIR;
+
 // Every row the list can show: live sessions, past sessions, and terminals that Claude has
 // not listed as a session yet (just started, or plain shells).
 export function allSessions(st: State): Session[] {
-  const rows = [...st.sessions, ...st.recent];
+  const rows = [...st.sessions, ...st.recent].filter((s) => !isProbe(st, s));
   const ids = new Set(rows.map((r) => r.sessionId));
   const extra: Session[] = st.terms.filter((t) => !t.sessionId || !ids.has(t.sessionId)).map((t) => ({
     sessionId: t.sessionId || 'term:' + t.id, termId: t.id, title: t.title, cwd: t.cwd, kind: 'terminal',

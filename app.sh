@@ -28,8 +28,13 @@ open_window() {
            "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" \
            "$(command -v google-chrome)" "$(command -v chromium)" "$(command -v microsoft-edge)"; do
     if [ -n "$b" ] && [ -x "$b" ]; then
-      "$b" --app="$URL" >/dev/null 2>&1 &
+      "$b" --app="$URL" >> "$CACHE/window.log" 2>&1 &
       disown
+      # Wait for the browser to take the request. A browser that is already running hands the
+      # window over and exits within a second; one still here after 5 seconds is the browser
+      # itself. Without this the script can exit first, and the hidden WSL session the shortcut
+      # runs it in then ends before the browser has started, so no window opens.
+      for _ in $(seq 20); do kill -0 $! 2>/dev/null || break; sleep 0.25; done
       return
     fi
   done
@@ -65,12 +70,20 @@ case "${1:-}" in
   *) echo "Usage: app.sh [stop|install|uninstall]" >&2; exit 1 ;;
 esac
 
+mkdir -p "$CACHE"
+# One launch at a time. A launch that arrives while another is still starting the app or
+# opening the window leaves it to that one, so clicking the shortcut again during a slow
+# start (WSL can take ten seconds to boot) does not start a second server and build watcher.
+# The lock is released with `flock -u`, not by exiting: the programs started below inherit it.
+exec 9> "$CACHE/app.lock"
+flock -n 9 || exit 0
+
 if up; then # already running: just open another window
   open_window
+  flock -u 9
   exit 0
 fi
 
-mkdir -p "$CACHE"
 cd "$DIR" || exit 1
 LOG="$CACHE/server.log"
 # First run, or after a fresh clone: fetch the packages and build the page once.
@@ -88,4 +101,5 @@ trap 'exit 143' TERM INT HUP
 for _ in $(seq 40); do up && break; sleep 0.25; done
 up || { echo "The server did not start, see $LOG" >&2; exit 1; }
 open_window
+flock -u 9
 wait "$server"
