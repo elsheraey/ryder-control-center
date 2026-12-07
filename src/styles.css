@@ -218,24 +218,23 @@ textarea { min-height: 110px; resize: vertical; }
 .crash { padding: 40px; overflow: auto; }
 .crash pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; white-space: pre-wrap; color: var(--bad); }
 
-/* pups: decoration only, they wander along a strip at the bottom */
-#pups { position: relative; height: 32px; border-top: 1px solid var(--line); overflow: hidden; pointer-events: none; user-select: none; }
-.pup { position: absolute; left: 0; bottom: 1px; height: 26px; transition: transform 0s linear; }
-.pup svg { display: block; overflow: visible; filter: drop-shadow(0 0 .6px rgba(0, 0, 0, .7)); }
-.pup .tail, .pup .leg, .pup .ear { transform-box: fill-box; }
-.pup .tail { transform-origin: 100% 100%; animation: wag .9s ease-in-out infinite alternate; }
-.pup .leg { transform-origin: 50% 0; }
-.pup .ear { transform-origin: 50% 0; }
-.pup.walk svg { animation: trot .36s ease-in-out infinite; }
-.pup.walk .tail { animation-duration: .28s; }
-.pup.walk .leg.a { animation: stride .36s ease-in-out infinite alternate; }
-.pup.walk .leg.b { animation: stride .36s ease-in-out infinite alternate-reverse; }
-.pup.walk .ear { animation: flop .36s ease-in-out infinite alternate; }
-@keyframes wag { from { rotate: -14deg; } to { rotate: 16deg; } }
-@keyframes stride { from { rotate: -24deg; } to { rotate: 24deg; } }
-@keyframes flop { from { rotate: -6deg; } to { rotate: 8deg; } }
-@keyframes trot { 50% { translate: 0 -1.5px; } }
-@media (prefers-reduced-motion: reduce) { .pup .tail, .pup.walk svg, .pup.walk .leg, .pup.walk .ear { animation: none; } }
+/* teddy bears: decoration only, they wander along a strip at the bottom */
+#bears { position: relative; height: 32px; border-top: 1px solid var(--line); overflow: hidden; pointer-events: none; user-select: none; }
+.bear { position: absolute; left: 0; bottom: 2px; height: 26px; transition: transform 0s linear; }
+.bear svg { display: block; overflow: visible; transform-origin: 50% 100%; filter: drop-shadow(0 0 .6px rgba(0, 0, 0, .7)); }
+.bear .foot, .bear .arm { transform-box: fill-box; }
+.bear .foot { transform-origin: 50% 100%; }
+.bear .arm.a { transform-origin: 80% 15%; }
+.bear .arm.b { transform-origin: 20% 15%; }
+.bear.walk svg { animation: waddle .5s ease-in-out infinite alternate; }
+.bear.walk .foot.a { animation: lift .5s ease-in-out infinite alternate; }
+.bear.walk .foot.b { animation: lift .5s ease-in-out infinite alternate-reverse; }
+.bear.walk .arm.a { animation: swing .5s ease-in-out infinite alternate; }
+.bear.walk .arm.b { animation: swing .5s ease-in-out infinite alternate-reverse; }
+@keyframes waddle { from { rotate: -7deg; } to { rotate: 7deg; } }
+@keyframes lift { from { translate: 0 0; } to { translate: 0 -1.8px; } }
+@keyframes swing { from { rotate: -14deg; } to { rotate: 14deg; } }
+@media (prefers-reduced-motion: reduce) { .bear.walk svg, .bear.walk .foot, .bear.walk .arm { animation: none; } }
 
 @media (max-width: 860px) {
   body { overflow: auto; } #root { height: auto; min-height: 100%; } main { grid-template-columns: 1fr; }

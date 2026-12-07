@@ -12,7 +12,7 @@ import { KEEP_LISTED, VSCODE_TABS, clearBrowserState, placeTab, sameIds, sameOrd
 import { ChatPane, LogsPane, TerminalPane } from './components/Panes';
 import { FilesPane } from './components/FilesPane';
 import { LaunchDialog } from './components/LaunchDialog';
-import { Pups } from './components/Pups';
+import { Bears } from './components/Bears';
 
 // Deep link: #<session id>/<tab>[/<file path>]
 const [hashSel, hashTab, ...hashFile] = decodeURIComponent(location.hash.slice(1)).split('/');
@@ -265,7 +265,7 @@ export function App() {
           )}
         </section>
       </main>
-      <Pups ids={rows.filter((r) => isLive(st, r)).map((r) => r.sessionId)} />
+      <Bears ids={rows.filter((r) => isLive(st, r)).map((r) => r.sessionId)} />
       {dialog && (
         <LaunchDialog openIn={openIn} onOpenIn={(v) => { setOpenIn(v); pushUi({ openIn: v }); }} folders={folders} defaultFolder={(s && s.cwd) || folders[0] || ''}
           windowsTerminal={st.windowsTerminal} onOpen={open} onStarted={refresh} onClose={() => setDialog(false)} />
