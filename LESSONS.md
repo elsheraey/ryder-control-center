@@ -21,6 +21,17 @@ One entry per lesson, newest first. Keep it short:
 
 ---
 
+## 2026-12-07: If you are married, your wife can reach your theme's core
+
+**What happened:** The bottom strip of the app had a row of pups, one per open session,
+part of the Ryder theme. My wife saw them and asked me to turn the pups into teddy bears.
+They are teddy bears now.
+
+**The lesson:**
+
+- If you are married, your wife can hit your theme's core and ask you to convert pups into
+  teddy bears. YOU CAN'T SAY NO.
+
 ## 2026-12-05: A color profile is a health decision, not a style decision
 
 **What happened:** The first dark theme looked striking: a near-black background, almost
