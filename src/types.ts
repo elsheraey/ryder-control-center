@@ -9,7 +9,7 @@ export interface Session {
   title: string;
   cwd: string | null;
   kind?: string;
-  status: string;
+  status?: string; // missing at times, see statusOf
   state?: string;
   live: boolean;
   startedAt?: number;

@@ -41,7 +41,10 @@ export function statusOf(st: State, s: Session): Status {
   if (t && (!s.live || s.kind === 'terminal')) return t.sessionId && !s.live ? ['Starting', 'busy'] : ['Open', 'idle'];
   if (!s.live) return STATUS.ended;
   // Background sessions also report a task state (for example "done") once they stop working.
-  const key = s.status === 'idle' && s.state ? s.state : s.status;
+  // Claude Code sometimes lists a session without a status (seen while one is starting), so
+  // anything that is not a string counts as idle rather than breaking the page.
+  const raw = s.status === 'idle' && s.state ? s.state : s.status;
+  const key = typeof raw === 'string' && raw ? raw : 'idle';
   if (STATUS[key]) return STATUS[key];
   const label = key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   return [label, /fail|error/.test(key) ? 'bad' : /need|wait|block|input|permission/.test(key) ? 'wait' : 'idle'];
