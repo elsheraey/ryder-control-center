@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
+const wsl = require('./wsl.js');
 
 const HOME = os.homedir();
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude');
@@ -57,8 +58,22 @@ function which(bin) {
   return null;
 }
 const CLAUDE_PATH = which(CLAUDE_BIN) || CLAUDE_BIN;
-// Windows Terminal, when running under WSL.
-const WT = /microsoft/i.test(os.release()) && process.env.WSL_DISTRO_NAME ? which('wt.exe') : null;
+// Windows Terminal, when running under WSL. Looked for until found, not just once: while the
+// Windows drive is down it cannot be seen.
+let wtPath = null;
+const windowsTerminal = () => wtPath || (wtPath = wsl.DISTRO && wsl.lastHealth().ok ? which('wt.exe') : null);
+
+// For Claude commands this server runs for itself, every few seconds: no Windows folders on the
+// PATH. Claude searches the whole PATH each time, and every look-up on a Windows drive adds to
+// the traffic that can kill its connection (see wsl.js). Sessions get the full PATH.
+const QUIET_ENV = { ...ENV, PATH: (ENV.PATH || '').split(':').filter((dir) => !wsl.onWindows(dir)).join(':') };
+
+// Before starting Claude: say what is wrong now, instead of opening a terminal that dies.
+async function requireClaude() {
+  const drive = await wsl.health();
+  if (!drive.ok) throw fail(503, `WSL has lost its connection to ${drive.drive} (${drive.problem}), and Claude Code cannot start without it. Use Repair at the top of the window.`);
+  if (wsl.DISTRO && wsl.onWindows(CLAUDE_PATH)) throw fail(500, `The Claude Code found is the Windows one (${CLAUDE_PATH}). Install it inside ${wsl.DISTRO}.`);
+}
 
 // ---------- small helpers ----------
 
@@ -198,7 +213,7 @@ async function transcriptInfo(file) {
 // ---------- state ----------
 
 const agentsList = cached(2000, async () => {
-  try { return JSON.parse(await run(CLAUDE_BIN, ['agents', '--json', '--all'])); } catch { return []; }
+  try { return JSON.parse(await run(CLAUDE_PATH, ['agents', '--json', '--all'], { env: QUIET_ENV })); } catch { return []; }
 });
 
 const snapshots = cached(1500, async () => {
@@ -237,14 +252,16 @@ function planUsage(snaps) {
 let modelLimits = null; // { updatedAt, list: [{ display_name, utilization, resets_at }] }
 let modelLimitsRunning = false;
 function refreshModelLimits() {
-  if (modelLimitsRunning) return;
+  if (modelLimitsRunning || !wsl.lastHealth().ok) return;
   modelLimitsRunning = true;
   fs.mkdirSync(PROBE_DIR, { recursive: true });
   const child = spawn(CLAUDE_PATH, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
-    { cwd: PROBE_DIR, env: ENV, stdio: ['pipe', 'pipe', 'ignore'] });
+    { cwd: PROBE_DIR, env: QUIET_ENV, stdio: ['pipe', 'pipe', 'ignore'] });
   let buf = '', finished = false;
-  const finish = () => { if (finished) return; finished = true; modelLimitsRunning = false; clearTimeout(timer); child.kill(); };
-  const timer = setTimeout(finish, 30 * 1000);
+  // It exits by itself after answering. Killing it is only for when it hangs: a program killed
+  // while it reads a Windows drive is what can break the drive's connection (see wsl.js).
+  const finish = () => { if (finished) return; finished = true; modelLimitsRunning = false; clearTimeout(timer); };
+  const timer = setTimeout(() => { child.kill(); finish(); }, 30 * 1000);
   child.on('error', finish);
   child.on('exit', finish);
   child.stdout.on('data', (chunk) => {
@@ -263,7 +280,6 @@ function refreshModelLimits() {
             .map((m) => ({ display_name: m.display_name.slice(0, 30), utilization: m.utilization, resets_at: Date.parse(m.resets_at) / 1000 || null })),
         };
       }
-      finish();
     }
   });
   child.stdin.end(JSON.stringify({ type: 'control_request', request_id: 'usage', request: { subtype: 'get_usage' } }) + '\n');
@@ -470,6 +486,11 @@ async function launchSpec(body) {
     return { cwd: __dirname, kind: 'self', sessionId, title: 'Control Center change',
       argv: [CLAUDE_PATH, '--session-id', sessionId, '-n', 'Control Center change', '--', prompt] };
   }
+  if (body.kind === 'repair') { // reconnect the Windows drive; asks for the password in the terminal
+    const drive = await wsl.health();
+    if (drive.ok) throw fail(400, 'The Windows drive is working');
+    return { cwd: HOME, kind: 'repair', sessionId: null, title: 'Repair ' + drive.drive, argv: ['/bin/bash', wsl.REPAIR, drive.drive] };
+  }
   const cwd = String(body.cwd || '').trim().replace(/^~(?=\/|$)/, HOME);
   const st = path.isAbsolute(cwd) ? await fsp.stat(cwd).catch(() => null) : null;
   if (!st || !st.isDirectory()) throw fail(400, 'That folder does not exist');
@@ -506,7 +527,7 @@ async function externalArgs(spec) {
   const body = `#!/bin/bash\nrm -f -- "$0"\ncd -- ${shq(spec.cwd)} || exit 1\nexec ${spec.argv.map(shq).join(' ')}\n`;
   await fsp.writeFile(script, body, { mode: 0o700 });
   const title = spec.title.replace(/[^\w .-]/g, ' ').trim() || 'Claude';
-  return ['-w', '0', 'nt', '--title', title, 'wsl.exe', '-d', process.env.WSL_DISTRO_NAME, '--', '/bin/bash', script];
+  return ['-w', '0', 'nt', '--title', title, 'wsl.exe', '-d', wsl.DISTRO, '-u', os.userInfo().username, '--', '/bin/bash', script];
 }
 
 function createTerm(spec) {
@@ -693,7 +714,7 @@ async function handle(req, res) {
     switch (url.pathname) {
       case '/api/state':
         loadGroups();
-        return send(res, 200, { ...(await buildState()), groups, ui, terms: termList(), windowsTerminal: !!WT });
+        return send(res, 200, { ...(await buildState()), groups, ui, terms: termList(), windowsTerminal: !!windowsTerminal(), drive: wsl.lastHealth() });
       case '/api/build':
         return send(res, 200, { build: await buildStamp() });
       case '/api/session': {
@@ -704,7 +725,7 @@ async function handle(req, res) {
       case '/api/logs': {
         const id = q.get('id');
         if (!/^[\w-]{1,64}$/.test(id || '')) throw fail(400, 'Bad id');
-        return send(res, 200, { text: screenText(await run(CLAUDE_BIN, ['logs', id])) });
+        return send(res, 200, { text: screenText(await run(CLAUDE_PATH, ['logs', id], { env: QUIET_ENV })) });
       }
       case '/api/tree':
         return send(res, 200, await listDir(q.get('root'), q.get('path')));
@@ -717,6 +738,7 @@ async function handle(req, res) {
     const body = await readBody(req);
     switch (url.pathname) {
       case '/api/bg': {
+        await requireClaude();
         const prompt = String(body.prompt || '').trim();
         const name = String(body.name || '').trim();
         const cwd = String(body.cwd || '').trim().replace(/^~(?=\/|$)/, HOME);
@@ -724,9 +746,10 @@ async function handle(req, res) {
         const st = path.isAbsolute(cwd) ? await fsp.stat(cwd).catch(() => null) : null;
         if (!st || !st.isDirectory()) throw fail(400, 'That folder does not exist');
         const args = ['--bg', ...(name ? ['-n', name] : []), '--', prompt];
-        return send(res, 200, { output: stripAnsi(await run(CLAUDE_BIN, args, { cwd })).trim() });
+        return send(res, 200, { output: stripAnsi(await run(CLAUDE_PATH, args, { cwd })).trim() });
       }
       case '/api/term': {
+        if (body.kind !== 'shell' && body.kind !== 'repair') await requireClaude();
         const spec = await launchSpec(body);
         for (const t of terms.values()) {
           if (!spec.sessionId || t.sessionId !== spec.sessionId) continue;
@@ -740,9 +763,10 @@ async function handle(req, res) {
         closeTerm(String(body.id || ''));
         return send(res, 200, { ok: true });
       case '/api/external': {
-        if (!WT) throw fail(400, 'Windows Terminal was not found');
+        await requireClaude();
+        if (!windowsTerminal()) throw fail(400, 'Windows Terminal was not found');
         const spec = await launchSpec(body);
-        spawn(WT, await externalArgs(spec), { detached: true, stdio: 'ignore', env: ENV }).on('error', () => {}).unref();
+        spawn(windowsTerminal(), await externalArgs(spec), { detached: true, stdio: 'ignore', env: ENV }).on('error', () => {}).unref();
         return send(res, 200, { ok: true, sessionId: spec.sessionId });
       }
       case '/api/groups':
@@ -751,7 +775,7 @@ async function handle(req, res) {
         return send(res, 200, { ui: await saveUi(body) });
       case '/api/stop': {
         if (!/^[\w-]{1,64}$/.test(body.id || '')) throw fail(400, 'Bad id');
-        return send(res, 200, { output: stripAnsi(await run(CLAUDE_BIN, ['stop', body.id])).trim() });
+        return send(res, 200, { output: stripAnsi(await run(CLAUDE_PATH, ['stop', body.id], { env: QUIET_ENV })).trim() });
       }
     }
   }
@@ -789,7 +813,7 @@ async function install(remove) {
 
 const command = require.main === module ? process.argv[2] : 'module';
 if (command === 'module') {
-  module.exports = { externalArgs, launchSpec, cleanGroups, cleanUi, WT }; // for tests
+  module.exports = { externalArgs, launchSpec, cleanGroups, cleanUi }; // for tests
 } else if (command === 'install' || command === 'uninstall') {
   install(command === 'uninstall');
 } else {

@@ -45,6 +45,9 @@ export interface Group { id: string; name: string; collapsed: boolean; sessionId
 // The window state the server keeps (see "window state" in server.js).
 export interface Ui { tabs: string[] | null; closedWhileRunning: string[]; selected: string | null; openIn: 'here' | 'wt' | null }
 
+// The Windows drive Claude Code needs to start, under WSL (see wsl.js).
+export interface Drive { ok: boolean; drive?: string; problem?: string; command?: string | null }
+
 export interface State {
   now: number;
   home: string;
@@ -56,6 +59,7 @@ export interface State {
   groups: Group[];
   ui: Ui;
   windowsTerminal: boolean;
+  drive: Drive;
 }
 
 export type Tab = 'term' | 'chat' | 'files' | 'logs';
@@ -64,7 +68,7 @@ export interface Part { t: 'text' | 'tool'; text?: string; name?: string; hint?:
 export interface Message { role: 'user' | 'assistant'; ts?: string; parts: Part[] }
 
 export interface LaunchSpec {
-  kind: 'self' | 'claude' | 'resume' | 'attach' | 'shell';
+  kind: 'self' | 'claude' | 'resume' | 'attach' | 'shell' | 'repair';
   cwd?: string | null;
   name?: string;
   prompt?: string;

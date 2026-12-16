@@ -17,8 +17,10 @@ import select
 import struct
 import sys
 import termios
+import time
 
 CTRL = 3
+TYPED_MAX = 1 << 20
 
 
 def set_size(fd, cols, rows):
@@ -28,6 +30,18 @@ def set_size(fd, cols, rows):
 def write_all(fd, data):
     while data:
         data = data[os.write(fd, data):]
+
+
+def relay(master):
+    """Pass on what the program printed. False once the terminal is closed."""
+    try:
+        data = os.read(master, 65536)
+    except BlockingIOError:
+        return True
+    except OSError:  # the program exited
+        return False
+    write_all(1, data)
+    return bool(data)
 
 
 def main():
@@ -55,31 +69,34 @@ def main():
             os._exit(127)
     os.close(slave)
 
-    watched = [0, master, CTRL]
+    os.set_blocking(master, False)
+    ended = os.pidfd_open(pid)  # readable once the program has exited
+    inputs = {0, master, CTRL, ended}
+    typed = b""  # keystrokes the program has not taken yet
     pending = b""
     while True:
-        try:
-            ready, _, _ = select.select(watched, [], [])
-        except InterruptedError:
-            continue
-        if master in ready:
+        # Never wait for the program to take input: it may itself be waiting for us to take its
+        # output, and a large paste would then stop both for good.
+        reading = inputs - {0} if len(typed) > TYPED_MAX else inputs
+        ready, writable, _ = select.select(reading, [master] if typed else [], [])
+        if master in ready and not relay(master):
+            break
+        if writable:
             try:
-                data = os.read(master, 65536)
+                typed = typed[os.write(master, typed):]
+            except BlockingIOError:
+                pass
             except OSError:  # the program exited
-                data = b""
-            if not data:
-                break
-            write_all(1, data)
+                typed = b""
         if 0 in ready:
             data = os.read(0, 65536)
-            if not data:  # the server went away: hang up
-                break
-            write_all(master, data)
+            if not data:  # the server went away: hang up, and do not wait for the program
+                return
+            typed += data
         if CTRL in ready:
             data = os.read(CTRL, 4096)
             if not data:
-                watched.remove(CTRL)
-                continue
+                inputs.remove(CTRL)
             *lines, pending = (pending + data).split(b"\n")
             for line in lines:
                 try:
@@ -87,6 +104,13 @@ def main():
                     set_size(master, c, r)  # the kernel then signals the program to redraw
                 except (ValueError, OSError):
                     pass
+        if ended in ready:
+            # Something it left running can hold the terminal open, so do not wait for that to
+            # close: pass on what is already printed, and finish.
+            until = time.monotonic() + 1
+            while time.monotonic() < until and select.select([master], [], [], 0.05)[0] and relay(master):
+                pass
+            break
 
     os.close(master)
     _, status = os.waitpid(pid, 0)

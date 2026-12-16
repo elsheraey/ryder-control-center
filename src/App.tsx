@@ -3,7 +3,7 @@ import type { Group, LaunchSpec, Session, State, Tab, Term, Ui } from './types';
 import { api, message } from './api';
 import { allSessions, bgId, isLive, statusOf, termOf } from './sessions';
 import { pruneTerminals } from './terminal';
-import { Toast, toast } from './toast';
+import { Toast, copy, toast } from './toast';
 import { APP_NAME, SidebarFooter } from './components/Usage';
 import { SessionList } from './components/SessionList';
 import { SessionHead, tabsFor } from './components/SessionHead';
@@ -244,6 +244,13 @@ export function App() {
   const folders = [...new Set(rows.map((r) => r.cwd).filter((d): d is string => !!d))];
   return (
     <>
+      {st.drive && !st.drive.ok && (
+        <div className="drive" role="alert">
+          <span><b>WSL has lost its connection to {st.drive.drive}.</b> Claude Code cannot start until it is back, here or in any other terminal. ({st.drive.problem})</span>
+          <button className="btn" onClick={() => openQuietly({ kind: 'repair' })}>Repair</button>
+          {st.drive.command && <button className="btn" onClick={() => copy(st.drive.command!)}>Copy PowerShell command</button>}
+        </div>
+      )}
       <main>
         <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab}
           onNew={newSession} onNewWithOptions={() => setDialog(true)} onGroups={saveGroups}

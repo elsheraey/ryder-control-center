@@ -35,6 +35,13 @@ carries one.
 - `statusline.js`: Claude Code status line command. Saves each session's usage data to
   `~/.cache/ryder-control-center/status/` and prints a one-line summary in the terminal.
 - `ptybridge.py`: runs one program in a pseudo-terminal for a built-in terminal.
+- `wsl.js`: health of the Windows drive (`/mnt/c`). Claude Code looks for a managed policy
+  there at every start and refuses to start if the drive gives an I/O error, which happens
+  when WSL's 9p connection to it dies (microsoft/WSL#41702). The server makes the same
+  look-up, refuses to launch sessions while it fails, and the page shows a bar with the repair.
+- `repair-drive.sh`: reconnects a dead drive without restarting WSL. Needs root. It checks the
+  new connection before it removes the old one, so a failed repair never makes a policy look absent.
+- `test/`: `npm test`, Node's own test runner.
 - `notify.js`: Windows notifications. Claude Code runs it as a hook when Claude finishes a
   reply (Stop) or needs you (Notification); it shows a Windows notification through
   `windows/toast.ps1`. It does not use the server, so it works with the app closed.
@@ -106,9 +113,15 @@ snapshots and logs in `~/.cache/ryder-control-center/`.
   double-clicking its name or from its ⋯ menu. The server re-reads `groups.json` when
   something else changes it, so the file can be edited by hand or by a script.
 
+- Claude commands the server runs for itself use `QUIET_ENV` (no Windows folders on the PATH)
+  and are left to exit by themselves. Traffic to a Windows drive, and killing programs in the
+  middle of it, is what breaks the drive's connection.
+
 ## Security rules that must keep holding
 
 - The server listens on 127.0.0.1 only.
+- An unreadable managed policy is never worked around: no placeholder policy files, no
+  launching anyway.
 - Every `/api` call checks the token, and the Host header check stays.
 - The terminal WebSocket checks Origin and token.
 - File reads stay inside known session folders (`resolveInRoot`), and static files are
@@ -120,6 +133,7 @@ snapshots and logs in `~/.cache/ryder-control-center/`.
 
 ```bash
 node --check server.js
+npm test               # needs a built page; skips what the machine cannot run
 npm run check          # TypeScript
 npm run build          # only needed when the build watcher is not running
 python3 -m py_compile ptybridge.py && rm -rf __pycache__
