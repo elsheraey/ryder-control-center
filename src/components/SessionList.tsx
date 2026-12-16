@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { DragEvent, ReactNode } from 'react';
+import type { DragEvent } from 'react';
 import type { Group, Session, State } from '../types';
 import { ago, base, tilde, tok } from '../format';
 import { canGroup, isBg, sortSessions, statusOf, termOf } from '../sessions';
@@ -51,11 +51,11 @@ function Row({ st, s, selected, dragging, onSelect, onKeep, onMenu, onDrag }: {
   );
 }
 
-// The left bar: every session that is not open as a tab. `st.groups` holds only the person's
+// The Agents panel of the left bar: every session that is not open as a tab. `st.groups` holds only the person's
 // own groups here (the app passes a view without the hidden one).
-export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onNew, onNewWithOptions, onGroups }: {
+export function SessionList({ active, st, rows, sel, tabs, onSelect, onKeep, onNew, onNewWithOptions, onGroups }: {
+  active: boolean; // on screen; it stays loaded while the explorer or the search shows
   st: State; rows: Session[]; sel: string | null; tabs: string[];
-  footer?: ReactNode; // stays at the bottom of the bar while the list scrolls
   onSelect: (id: string) => void; onKeep: (id: string) => void;
   onNew: (cwd: string) => void; // start a session right away, as a tab
   onNewWithOptions: () => void;  // ask for folder, name and where to run first
@@ -129,7 +129,7 @@ export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onN
   }
 
   return (
-    <aside>
+    <div className="side" hidden={!active}>
       <div className="alist">
       <div className="top">
         <button className="new" title={'Start a session right away in ' + tilde(here, st.home)} onClick={() => onNew(here)}>+ New session</button>
@@ -175,7 +175,6 @@ export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onN
       </div>
 
       </div>
-      {footer}
 
       {menu && items.length > 0 && <Menu anchor={menu.rect} items={items} onClose={closeMenu} />}
       {naming && (
@@ -186,6 +185,6 @@ export function SessionList({ st, rows, sel, tabs, footer, onSelect, onKeep, onN
           onClose={() => setNaming(null)}
           onSubmit={(name) => onGroups(naming.kind === 'new' ? addGroup(groups, name, naming.sessionId) : renameGroup(groups, naming.group.id, name))} />
       )}
-    </aside>
+    </div>
   );
 }

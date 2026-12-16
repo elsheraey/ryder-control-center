@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Group, LaunchSpec, Session, State, Tab, Term, Ui } from './types';
+import type { FileRef, Group, LaunchSpec, Session, Side, State, Tab, Term, Ui } from './types';
 import { api, message } from './api';
 import { allSessions, bgId, isLive, statusOf, termOf } from './sessions';
 import { pruneTerminals } from './terminal';
@@ -10,7 +10,10 @@ import { SessionHead, tabsFor } from './components/SessionHead';
 import { SessionTabs } from './components/SessionTabs';
 import { KEEP_LISTED, VSCODE_TABS, clearBrowserState, placeTab, sameIds, sameOrder, takeBrowserState, userGroups } from './tabs';
 import { ChatPane, LogsPane, TerminalPane } from './components/Panes';
-import { FilesPane } from './components/FilesPane';
+import { FileView, FilesPane } from './components/FilesPane';
+import { ActivityBar } from './components/ActivityBar';
+import { Explorer, Search } from './components/SidePanels';
+import { fileKey, hasFile, sameFile } from './files';
 import { LaunchDialog } from './components/LaunchDialog';
 import { Bears } from './components/Bears';
 
@@ -28,6 +31,14 @@ export function App() {
   // Session tabs (see tabs.ts). null until the server's saved window state has been read.
   const [openTabs, setOpenTabs] = useState<string[] | null>(null);
   const [openIn, setOpenIn] = useState<Ui['openIn']>(null); // where "new session with options" opens by default
+  // File tabs (see files.ts), and the file in front. While a file is in front the selected
+  // session stays selected behind it, which is what the explorer and the search follow.
+  const [files, setFiles] = useState<FileRef[]>([]);
+  const [file, setFile] = useState<FileRef | null>(null);
+  const [line, setLine] = useState<{ line: number } | null>(null); // where a search result points
+  const [side, setSide] = useState<Side>('agents');
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [folderPick, setFolderPick] = useState<{ folder: string; sel: string | null } | null>(null); // chosen by hand, until another session is in front
   const closedWhileRunning = useRef(new Set<string>()); // running sessions whose tab was closed on purpose
   const started = useRef(false);
   const lastSelected = useRef<string | null>(null); // the session that was in front last time
@@ -91,6 +102,9 @@ export function App() {
         for (const id of st.ui.closedWhileRunning) closed.add(id);
         lastSelected.current = st.ui.selected;
         setOpenIn(st.ui.openIn);
+        setFiles(st.ui.files || []);
+        setFile(st.ui.file || null);
+        setSide(st.ui.side || 'agents');
         setOpenTabs(st.ui.tabs);
         return;
       }
@@ -145,6 +159,7 @@ export function App() {
     const exists = (id: string | null) => !!id && rows.some((r) => r.sessionId === id);
     if (wanted.current && exists(wanted.current)) {
       setSel(wanted.current);
+      showFile(null);
       wanted.current = null;
     } else if (!started.current) { // on load: the linked or last session, else the first tab
       started.current = true;
@@ -170,12 +185,46 @@ export function App() {
   // The window title carries the session on screen. notify.js reads it to stay quiet about a
   // session you are already looking at, so keep the session title in it.
   const needYou = st ? rows.filter((r) => isLive(st, r) && statusOf(st, r)[1] === 'wait').length : 0;
-  const currentTitle = s ? s.title : '';
+  const currentTitle = file ? file.path.split('/').pop()! : s ? s.title : '';
   useEffect(() => {
     document.title = (needYou ? `(${needYou}) ` : '') + (currentTitle ? currentTitle + ' · ' : '') + APP_NAME;
   }, [needYou, currentTitle]);
 
+  // Left bar. The shortcuts are caught before the terminal sees them.
+  const pickSide = (next: Side) => { setSide(next); pushUi({ side: next }); };
+  useEffect(() => {
+    const keys: Record<string, Side> = { KeyE: 'explorer', KeyF: 'search', KeyA: 'agents' };
+    const onKey = (ev: KeyboardEvent) => {
+      const next = ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey && keys[ev.code];
+      if (!next) return;
+      ev.preventDefault(); ev.stopPropagation();
+      pickSide(next);
+      if (next === 'search') setSearchFocus((n) => n + 1);
+    };
+    addEventListener('keydown', onKey, true);
+    return () => removeEventListener('keydown', onKey, true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Files. `null` puts the session back in front.
+  function showFile(f: FileRef | null, at?: number) {
+    setLine(f && at ? { line: at } : null);
+    if (f ? sameFile(f, file) : !file) return;
+    setFile(f);
+    pushUi({ file: f });
+  }
+  function keepFile(f: FileRef) {
+    if (hasFile(files, f)) return;
+    setFiles([...files, f]);
+    pushUi({ files: [...files, f] });
+  }
+  function closeFile(f: FileRef) {
+    const at = files.findIndex((x) => sameFile(x, f)), rest = files.filter((x) => !sameFile(x, f));
+    if (sameFile(f, file)) showFile((at < 0 ? rest[rest.length - 1] : rest[Math.min(at, rest.length - 1)]) || null);
+    if (at >= 0) { setFiles(rest); pushUi({ files: rest }); }
+  }
+
   function select(id: string) {
+    showFile(null);
     if (id === sel || !st) return;
     setSel(id);
     if (termOf(st, rows.find((r) => r.sessionId === id) || null)) setTab('term');
@@ -211,6 +260,7 @@ export function App() {
     setSt((prev) => prev && { ...prev, terms: [...prev.terms.filter((x) => x.id !== t.id), t] });
     const id = t.sessionId || 'term:' + t.id;
     setSel(id);
+    showFile(null);
     setTab('term');
     keepTab(id);
   }
@@ -242,6 +292,8 @@ export function App() {
   const view = { ...st, groups: userGroups(st.groups) }; // what the components see: the person's own groups
   const term = s ? termOf(st, s) : null;
   const folders = [...new Set(rows.map((r) => r.cwd).filter((d): d is string => !!d))];
+  const folder = (folderPick && folderPick.sel === sel && folderPick.folder) || (s && s.cwd) || folders[0] || '';
+  const panel = { folder, folders, home: st.home, onFolder: (f: string) => setFolderPick({ folder: f, sel }), onOpen: showFile, onKeep: keepFile };
   return (
     <>
       {st.drive && !st.drive.ok && (
@@ -251,15 +303,22 @@ export function App() {
           {st.drive.command && <button className="btn" onClick={() => copy(st.drive.command!)}>Copy PowerShell command</button>}
         </div>
       )}
-      <main>
-        <SessionList st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab}
-          onNew={newSession} onNewWithOptions={() => setDialog(true)} onGroups={saveGroups}
-          footer={<SidebarFooter st={st} />} />
+      <main className={side === 'none' ? 'noside' : ''}>
+        <ActivityBar side={side} needYou={needYou} onPick={pickSide} />
+        <aside hidden={side === 'none'}>
+        {folder && <Explorer {...panel} active={side === 'explorer'} current={file} />}
+        {folder && <Search {...panel} active={side === 'search'} focus={searchFocus} />}
+        <SessionList active={side === 'agents'} st={view} rows={rows} sel={sel} tabs={openTabs} onSelect={select} onKeep={keepTab}
+          onNew={newSession} onNewWithOptions={() => setDialog(true)} onGroups={saveGroups} />
+        <SidebarFooter st={st} />
+        </aside>
         <section>
-          <SessionTabs st={view} rows={rows} tabs={openTabs} sel={sel} onSelect={select} onClose={closeTab}
+          <SessionTabs st={view} rows={rows} tabs={openTabs} sel={sel} files={files} file={file} onSelect={select} onClose={closeTab}
+            onFile={showFile} onCloseFile={closeFile} onKeepFile={keepFile}
             onKeep={keepTab} onNew={() => newSession((s && s.cwd) || folders[0] || st.home)}
             onPlace={(id, beforeId) => { closedWhileRunning.current.delete(id); setTabs(placeTab(openTabs, id, beforeId)); }} />
-          {!s || !activeTab ? <div className="pane"><div className="empty">Pick a session on the left, or open a tab.</div></div> : (
+          {file ? <div className="pane fixed"><FileView key={fileKey(file)} root={file.root} rel={file.path} at={line} /></div>
+          : !s || !activeTab ? <div className="pane"><div className="empty">Pick a session on the left, or open a tab.</div></div> : (
             <>
               <SessionHead st={view} s={s} tab={activeTab} onTab={setTab} onOpen={openQuietly} onCloseTerm={closeTerm} onStop={stop} />
               {activeTab === 'term' && term && <TerminalPane key={term.id} term={term} onLost={refresh} />}

@@ -43,7 +43,12 @@ export interface Usage { updatedAt: number; five_hour?: Limit; seven_day?: Limit
 export interface Group { id: string; name: string; collapsed: boolean; sessionIds: string[] }
 
 // The window state the server keeps (see "window state" in server.js).
-export interface Ui { tabs: string[] | null; closedWhileRunning: string[]; selected: string | null; openIn: 'here' | 'wt' | null }
+export interface Ui {
+  tabs: string[] | null; closedWhileRunning: string[]; selected: string | null; openIn: 'here' | 'wt' | null;
+  files: FileRef[]; file: FileRef | null; side: Side | null;
+}
+export interface FileRef { root: string; path: string } // a file in a project folder, path relative to it
+export type Side = 'explorer' | 'search' | 'agents' | 'none'; // what the left bar shows
 
 // The Windows drive Claude Code needs to start, under WSL (see wsl.js).
 export interface Drive { ok: boolean; drive?: string; problem?: string; command?: string | null }

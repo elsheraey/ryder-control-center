@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
+const { setMaxListeners } = require('events');
 const wsl = require('./wsl.js');
 
 const HOME = os.homedir();
@@ -396,11 +397,15 @@ const buildState = cached(1500, async () => {
 
 // ---------- window state ----------
 // What the window needs to come back as it was: the open tabs and their order, the session
-// in front, where new sessions open. It is kept here, in one small file, and not in the
+// or file in front, what the left bar shows, where new sessions open. It is kept here, in one small file, and not in the
 // browser, so it does not depend on which browser or profile shows the app.
 
 const TAB_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|term:[0-9a-f]{1,32})$/;
 const idList = (v, max) => [...new Set((Array.isArray(v) ? v : []).filter((id) => typeof id === 'string' && TAB_ID.test(id)))].slice(0, max);
+
+// Only a reference: whether the file may be read is decided by resolveInRoot when it is opened.
+const cleanFile = (f) => (f && typeof f.root === 'string' && typeof f.path === 'string' && f.path && path.isAbsolute(f.root)
+  && f.root.length + f.path.length < 4096 ? { root: f.root, path: f.path } : null);
 
 function cleanUi(input) {
   const v = input && typeof input === 'object' ? input : {};
@@ -409,21 +414,30 @@ function cleanUi(input) {
     closedWhileRunning: idList(v.closedWhileRunning, 200),
     selected: typeof v.selected === 'string' && TAB_ID.test(v.selected) ? v.selected : null,
     openIn: v.openIn === 'wt' || v.openIn === 'here' ? v.openIn : null,
+    files: (Array.isArray(v.files) ? v.files : []).map(cleanFile).filter(Boolean).slice(0, 50), // open file tabs
+    file: cleanFile(v.file), // the file in front, when one is
+    side: ['explorer', 'search', 'agents', 'none'].includes(v.side) ? v.side : null, // what the left bar shows
   };
 }
 
 let ui = cleanUi(null);
 try { ui = cleanUi(JSON.parse(fs.readFileSync(UI_FILE, 'utf8'))); } catch { /* none saved yet */ }
 
-// Merge the fields that were sent into the saved state.
+// Merge the fields that were sent into the saved state. Writes go one at a time: two changes
+// sent together (closing the file in front sends two) would otherwise share a temporary file.
+let uiWriting = Promise.resolve();
 async function saveUi(patch) {
   const next = { ...ui };
-  for (const k of ['tabs', 'closedWhileRunning', 'selected', 'openIn']) if (patch && k in patch) next[k] = patch[k];
+  for (const k of ['tabs', 'closedWhileRunning', 'selected', 'openIn', 'files', 'file', 'side']) if (patch && k in patch) next[k] = patch[k];
   ui = cleanUi(next);
-  await fsp.mkdir(CONFIG_DIR, { recursive: true });
-  const tmp = UI_FILE + '.' + process.pid + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify(ui, null, 2) + '\n');
-  await fsp.rename(tmp, UI_FILE);
+  const write = async () => {
+    await fsp.mkdir(CONFIG_DIR, { recursive: true });
+    const tmp = UI_FILE + '.' + process.pid + '.tmp';
+    await fsp.writeFile(tmp, JSON.stringify(ui, null, 2) + '\n');
+    await fsp.rename(tmp, UI_FILE);
+  };
+  uiWriting = uiWriting.then(write, write); // a failed write does not hold up the next one
+  await uiWriting;
   return ui;
 }
 
@@ -468,6 +482,89 @@ async function readFileView(root, rel) {
   } finally {
     await fh.close();
   }
+}
+
+// ---------- search ----------
+// Text search in a project folder. Inside a git repository `git grep` does it: fast, and it
+// leaves out what .gitignore leaves out. A folder that only holds repositories is searched one
+// repository at a time, and anything else in it with plain grep. There, hidden folders (old
+// worktrees, mostly, which would repeat every result) and big data files are left out.
+
+const MAX_HITS = 2000;
+const GREP_SKIP = ['node_modules', 'dist', 'build', 'target', 'venv', '__pycache__', 'site-packages'];
+
+// Run one grep and hand over its lines as they come. Resolves with what it complained about, if anything.
+function grepLines(cmd, args, cwd, signal, onLine) {
+  return new Promise((resolve) => {
+    let rest = '', err = '';
+    const child = spawn(cmd, args, { cwd, env: ENV, signal, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.setEncoding('utf8').on('data', (d) => {
+      const lines = (rest + d).split('\n');
+      rest = lines.pop();
+      lines.forEach(onLine);
+    });
+    child.stderr.on('data', (d) => { if (err.length < 600) err += d; });
+    child.on('error', (e) => resolve(e.name === 'AbortError' ? '' : e.message));
+    // 1 only means no match. find also ends with 1 when the grep it runs refuses the expression.
+    child.on('close', (code) => resolve(code > 1 ? err.trim() : (/^grep: .*/m.exec(err) || [''])[0]));
+  });
+}
+
+async function search(root, { text, matchCase, word, regex }, res) {
+  const top = await resolveInRoot(root, '');
+  text = String(text || '').replace(/[\r\n]+/g, ' ').slice(0, 300);
+  if (!text.trim()) return { files: [], total: 0, stopped: null };
+
+  const stop = new AbortController();
+  setMaxListeners(0, stop.signal); // one listener per repository searched
+  let stopped = null; // why the results are not complete
+  const halt = (why) => { if (!stopped) stopped = why; stop.abort(); };
+  const timer = setTimeout(() => halt('time'), 15000);
+  res.on('close', () => stop.abort()); // the page moved on to another search
+
+  const files = new Map();
+  let total = 0;
+  const add = (prefix) => (line) => {
+    const m = /^([^\0]+)\0(\d+)[\0:](.*)$/.exec(line);
+    if (!m || stop.signal.aborted) return;
+    const file = prefix + m[1].replace(/^\.\//, '');
+    // Keep a window around the match, since a line of a minified file can be megabytes long.
+    const at = regex ? 0 : Math.max(0, m[3].toLowerCase().indexOf(text.toLowerCase()) - 60);
+    const shown = (at ? '…' : '') + m[3].slice(at, at + 300).trim();
+    if (!files.has(file)) files.set(file, []);
+    files.get(file).push([Number(m[2]), shown]);
+    if (++total >= MAX_HITS) halt('count');
+  };
+  const flags = ['-n', '-I', regex ? '-E' : '-F', ...(matchCase ? [] : ['-i']), ...(word ? ['-w'] : []), '-e', text];
+  const gitGrep = (dir, prefix) => grepLines('git', ['grep', '--untracked', '--no-color', '-z', ...flags], dir, stop.signal, add(prefix));
+
+  try {
+    let jobs;
+    if (await run('git', ['rev-parse', '--is-inside-work-tree'], { cwd: top }).then((o) => o.trim() === 'true', () => false)) {
+      jobs = [gitGrep(top, '')];
+    } else {
+      const repos = [], plain = [];
+      for (const d of await fsp.readdir(top, { withFileTypes: true })) {
+        if (d.isDirectory() && (d.name.startsWith('.') || GREP_SKIP.includes(d.name))) continue;
+        if (d.isDirectory() && fs.existsSync(path.join(top, d.name, '.git'))) repos.push(d.name);
+        else if (d.isDirectory() || d.isFile()) plain.push('./' + d.name);
+      }
+      jobs = repos.map((name) => gitGrep(path.join(top, name), name + '/'));
+      if (plain.length) {
+        const skip = ['.*', ...GREP_SKIP].flatMap((d, i) => [...(i ? ['-o'] : []), '-name', d]);
+        jobs.push(grepLines('find', [...plain, '-type', 'd', '(', ...skip, ')', '-prune', '-o', '-type', 'f', '-size', '-2048k',
+          '-exec', 'grep', '-H', '-s', '-Z', '--color=never', ...flags, '--', '{}', '+'], top, stop.signal, add('')));
+      }
+    }
+    const problem = (await Promise.all(jobs)).find(Boolean);
+    if (problem && !total) throw Object.assign(new Error(problem.replace(/^(fatal: -e option, '.*': |grep: )/, '').slice(0, 300)), { code: 400 });
+  } finally {
+    clearTimeout(timer);
+  }
+  return {
+    files: [...files].map(([name, hits]) => ({ path: name, hits })).sort((a, b) => a.path.localeCompare(b.path)),
+    total, stopped,
+  };
 }
 
 // ---------- terminals ----------
@@ -731,6 +828,9 @@ async function handle(req, res) {
         return send(res, 200, await listDir(q.get('root'), q.get('path')));
       case '/api/file':
         return send(res, 200, await readFileView(q.get('root'), q.get('path')));
+      case '/api/search':
+        return send(res, 200, await search(q.get('root'),
+          { text: q.get('text'), matchCase: q.has('case'), word: q.has('word'), regex: q.has('regex') }, res));
     }
   }
 

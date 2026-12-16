@@ -19,14 +19,15 @@ carries one.
   limit) are not in the status line data, so it asks Claude Code's `get_usage` control
   request every three minutes, running Claude briefly in
   `~/.cache/ryder-control-center/usage-probe`, a folder the page never lists as a session. Session list, usage, groups, file
-  API, built-in terminals, Windows Terminal launcher, status line install. Serves the built
+  API, text search (`git grep` per repository, see "search"), built-in terminals, Windows Terminal launcher, status line install. Serves the built
   page from `dist/`.
 - `src/`: the page, in React and TypeScript.
   - `App.tsx`: state, polling, selection, and the actions (open, stop, save groups).
-  - `components/`: `Usage` (plan usage and the panel at the bottom of the left bar), `SessionList` (rows and groups),
+  - `components/`: `Usage` (plan usage and the panel at the bottom of the left bar), `ActivityBar` (the icon strip at the far left),
+    `SessionList` (the Agents panel: rows and groups), `SidePanels` (the Explorer and Search panels),
     `SessionTabs` (the open tabs), `SessionHead` (title, cards, pane tabs), `Panes` (terminal, conversation, background output),
     `FilesPane`, `LaunchDialog`, `NameDialog`, `Menu`, `Bears`.
-  - `sessions.ts`, `groups.ts`, `tabs.ts`, `format.ts`: pure helpers. `types.ts`: what the server returns.
+  - `sessions.ts`, `groups.ts`, `tabs.ts`, `files.ts`, `format.ts`: pure helpers. `types.ts`: what the server returns.
   - `terminal.ts`: the xterm.js terminals, kept outside React on purpose.
   - `styles.css`: all the styling, plain CSS with variables at the top. The palette is
     inspired by Paw Patrol (blue and yellow on navy, with red kept for danger only). Colors only: no logos, characters
@@ -100,8 +101,15 @@ snapshots and logs in `~/.cache/ryder-control-center/`.
   in the left bar previews a session (an italic tab that the next click replaces), a
   double-click keeps it as a tab, and a session that starts running gets a tab by itself.
   Closing a tab never stops a session.
-- Nothing is kept in the browser. The open tabs and their order, the session in front and
-  the "open in" choice are window state, saved by the server in
+- The left bar shows one of three panels, picked in the icon strip: Explorer, Search or
+  Agents (the session list). Clicking the active icon hides the bar, and Ctrl+Shift+E, F and
+  A open each one, also from inside a terminal. Explorer and Search look in the folder of
+  the session in front unless another folder is picked.
+- Files open as tabs after the session tabs, with the same preview and double-click rules.
+  While a file is in front the selected session stays selected behind it, and the window
+  title names the file, so notifications about that session still show.
+- Nothing is kept in the browser. The open tabs and their order, the session or file in
+  front, the panel the left bar shows and the "open in" choice are window state, saved by the server in
   `~/.config/ryder-control-center/ui.json` ("window state" in `server.js`, `POST /api/ui`).
   The page keeps a working copy and sends each change; do not add `localStorage` or
   `sessionStorage` for anything. `takeBrowserState` in `src/tabs.ts` only moves data out of
