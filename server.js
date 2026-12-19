@@ -247,7 +247,7 @@ function planUsage(snaps) {
 }
 
 // Per-model weekly limits, such as the Fable limit. They are not in the status line data, so
-// they come from Claude Code's own `get_usage` control request, asked every few minutes in
+// they come from Claude Code's own `get_usage` control request, asked every half hour in
 // the background. Asking sends no prompt and uses none of the limits. The answer is kept in
 // memory; state requests never wait for it.
 let modelLimits = null; // { updatedAt, list: [{ display_name, utilization, resets_at }] }
@@ -261,8 +261,15 @@ function refreshModelLimits() {
   let buf = '', finished = false;
   // It exits by itself after answering. Killing it is only for when it hangs: a program killed
   // while it reads a Windows drive is what can break the drive's connection (see wsl.js).
-  const finish = () => { if (finished) return; finished = true; modelLimitsRunning = false; clearTimeout(timer); };
-  const timer = setTimeout(() => { child.kill(); finish(); }, 30 * 1000);
+  let hardTimer = null;
+  const finish = () => { if (finished) return; finished = true; modelLimitsRunning = false; clearTimeout(timer); clearTimeout(hardTimer); };
+  // A probe that is slow is usually a slow Windows drive, which is when signalling it mid-read
+  // is most likely to break the drive's connection. Two minutes before SIGTERM, and SIGKILL
+  // only if that is ignored, so a genuinely hung child still goes away.
+  const timer = setTimeout(() => {
+    child.kill();
+    hardTimer = setTimeout(() => { child.kill('SIGKILL'); finish(); }, 10 * 1000);
+  }, 120 * 1000);
   child.on('error', finish);
   child.on('exit', finish);
   child.stdout.on('data', (chunk) => {
@@ -931,9 +938,11 @@ if (command === 'module') {
     const st = await fsp.stat(file).catch(() => null);
     if (st && Date.now() - st.mtimeMs > 7 * 864e5) fsp.unlink(file).catch(() => {});
   }), () => {});
-  // Per-model limits: once now, then every three minutes.
+  // Per-model limits: once now, then every half hour. The reader above treats the answer as
+  // fresh for an hour, so refreshing twice per hour keeps it current with a twentieth of the
+  // Claude starts: each start reads the managed-settings file on the Windows drive.
   refreshModelLimits();
-  setInterval(refreshModelLimits, 3 * 60 * 1000).unref();
+  setInterval(refreshModelLimits, 30 * 60 * 1000).unref();
   server.listen(PORT, '127.0.0.1', () => {
     const address = `http://localhost:${PORT}`;
     console.log(`${NAME} is running at ${address}`);
